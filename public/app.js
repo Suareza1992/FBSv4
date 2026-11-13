@@ -664,8 +664,8 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // Activate / deactivate a trainer. Mirrors window.toggleClientStatus, including
-    // flipping the filter back to "Todos" — deactivating while the list is filtered
-    // to Activos would otherwise make the row vanish and look like a deletion.
+    // leaving the status filter exactly where the user put it and saying in the
+    // toast when the row has dropped out of the current view.
     //
     // Deactivating is confirmed, activating is not: one direction takes something
     // away from a working account, the other gives it back.
@@ -698,10 +698,16 @@ document.addEventListener('DOMContentLoaded', () => {
             // Keep clientCount — the PATCH response deliberately doesn't carry it.
             if (idx > -1) trainersCache[idx] = { ...trainersCache[idx], ...updated };
             const filterEl = document.getElementById('trainer-status-filter');
-            if (filterEl) filterEl.value = 'all';
+            const filter   = filterEl?.value || 'all';
+            const left     = (filter === 'active' && !updated.isActive)
+                          || (filter === 'inactive' && updated.isActive);
             renderTrainersTable();
             renderTrainerStats();
-            showToast(`${updated.name} marcado como ${updated.isActive ? 'Activo' : 'Inactivo'}.`, 'success');
+            showToast(
+                `${updated.name} marcado como ${updated.isActive ? 'Activo' : 'Inactivo'}.` +
+                (left ? ` Ya no aparece en «${filter === 'active' ? 'Activos' : 'Inactivos'}».` : ''),
+                'success'
+            );
         } catch (e) {
             console.error('Error toggling trainer status:', e);
             showToast('Error de conexión.', 'error');
@@ -5825,12 +5831,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 const updated = await res.json();
                 const idx = clientsCache.findIndex(c => c._id === clientId);
                 if (idx > -1) clientsCache[idx] = updated;
-                // Switch to "Todos" so the trainer sees the updated badge,
-                // not a blank list after a client is deactivated.
+                // The filter is the trainer's choice and stays where they put it.
+                // This used to jump to "Todos" so the row could not vanish — but a
+                // reactivation is normally done FROM Inactivos, and being thrown back
+                // to the full list after every one of them is worse than the row
+                // leaving. When it does leave, the toast says so instead.
                 const filterEl = document.getElementById('client-status-filter');
-                if (filterEl) filterEl.value = 'all';
+                const filter   = filterEl?.value || 'all';
+                const left     = (filter === 'active' && !updated.isActive)
+                              || (filter === 'inactive' && updated.isActive);
                 renderClientsTable();
-                showToast(`${updated.name} marcado como ${updated.isActive ? 'Activo' : 'Inactivo'}.`, 'success');
+                showToast(
+                    `${updated.name} marcado como ${updated.isActive ? 'Activo' : 'Inactivo'}.` +
+                    (left ? ` Ya no aparece en «${filter === 'active' ? 'Activos' : 'Inactivos'}».` : ''),
+                    'success'
+                );
             }
         } catch (e) { console.error('Error toggling status:', e); showToast('Error actualizando estado.', 'error'); }
     };
@@ -9086,6 +9101,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const getDayData = (i) => days[String(i + 1)] || days[i + 1] || null;
         weekDiv.innerHTML = `<h4 class="text-sm font-bold text-[#FFDB89]/50 uppercase tracking-widest mb-4 px-1 flex items-center gap-2"><span class="inline-block w-4 h-px bg-[#FFDB89]/30"></span>Semana ${currentWeekCount}</h4><div class="grid grid-cols-1 md:grid-cols-7 gap-3">${Array.from({length: 7}, (_, i) => renderDayCell(i + 1, getDayData(i))).join('')}</div>`;
         document.getElementById('calendar-container').appendChild(weekDiv);
+        // These seven cells were just built by renderDayCell, which always emits
+        // them in "Copiar" mode. With a day on the clipboard that is wrong: the
+        // week you added in order to paste into it would be the one week you
+        // could not paste into. Syncing HERE rather than at the call sites means
+        // no future caller can forget.
+        syncCopyPasteButtons();
     };
 
     // Sync every copy/paste cell to reflect whether clipboard has data
@@ -9830,7 +9851,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <button class="inline-flex items-center justify-center w-11 h-11 bg-[#FFDB89]/5 border border-[#FFDB89]/20 ${data?.video ? 'text-[#FFDB89]' : 'text-[#FFDB89]/40'} hover:text-[#FFDB89] hover:bg-[#FFDB89]/10 rounded-xl transition shrink-0 open-video-modal" data-video="${data?.video || ''}" data-video-for="${data?.video ? (data?.name || '').replace(/"/g,'&quot;') : ''}"><i class="fas fa-video text-xs"></i></button>
                         <button type="button" class="swap-exercise-btn inline-flex items-center justify-center w-11 h-11 bg-[#FFDB89]/5 border border-[#FFDB89]/20 text-[#FFDB89]/40 hover:text-[#FFDB89] hover:bg-[#FFDB89]/10 rounded-xl transition shrink-0" title="Cambiar por otro del mismo grupo muscular"><i class="fas fa-right-left text-xs"></i></button>
                     </div>
-                    <textarea class="exercise-stats-input w-full p-3 bg-[#FFDB89]/5 border border-[#FFDB89]/15 rounded-lg text-[#FFDB89]/80 placeholder:text-[#FFDB89]/25 text-sm resize-none focus:border-[#FFDB89]/40 focus:ring-2 focus:ring-[#FFDB89]/20 outline-none transition" rows="3" placeholder="Sets x Reps — Ej: 4x10 @ 70%, descanso 90s...">${data ? data.stats : ''}</textarea>
+                    <textarea class="exercise-stats-input w-full p-3 bg-[#FFDB89]/5 border border-[#FFDB89]/15 rounded-lg text-[#FFDB89]/80 placeholder:text-[#FFDB89]/25 text-sm resize-none focus:border-[#FFDB89]/40 focus:ring-2 focus:ring-[#FFDB89]/20 outline-none transition" rows="3" placeholder="Sets x Reps — Ej: 4x10 @ 70%, descanso 90s...">${data ? (data.stats ?? data.instructions ?? '') : ''}</textarea>
                 </div>
             </div>`;
         list.appendChild(item);
@@ -12838,7 +12859,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="p-5 border-b border-[#FFDB89]/15 bg-[#2a2a32]">
                         <div class="flex items-center gap-2 mb-3">
                             <div class="w-6 h-6 bg-orange-500 rounded flex-shrink-0 flex items-center justify-center text-white text-xs font-bold"><i class="fas fa-fire"></i></div>
-                            <span class="text-xs font-bold text-[#FFDB89]/60 uppercase tracking-wider">Calentamiento</span>
+                            <span class="text-xs font-bold text-[#FFDB89]/60 uppercase tracking-wider">Instrucciones para la rutina y el calentamiento</span>
                         </div>
                         <div class="mb-3">
                             <textarea oninput="window.updateWarmup(this.value); window.markEditorDirty();" class="bg-transparent text-sm text-[#FFDB89]/60 placeholder-[#FFDB89]/25 w-full outline-none resize-none" rows="2" placeholder="Instrucciones generales..." autocorrect="off" autocapitalize="none" spellcheck="false">${editorWarmup}</textarea>
