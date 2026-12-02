@@ -529,6 +529,65 @@ document.addEventListener('DOMContentLoaded', () => {
         del(key)    { try { localStorage.removeItem(key); } catch { /* no-op */ } },
     };
 
+    // These two live out here, NOT inside openClientProfile, because BOTH the
+    // per-day copy button and the multi-day selection bar have to produce the
+    // same thing: a program day on the shared clipboard. While they were nested
+    // inside the client profile, the selection bar could not reach them, which
+    // is exactly why its "Copiar" never lit up the other window.
+    // Turn a saved ClientWorkout back into a PROGRAM day — the exact inverse of
+    // the server's programDayToWorkout() (server.js). Two things matter here:
+    //
+    //   1. `instructions` becomes `stats`. The two sides of the app genuinely use
+    //      different field names for the prescription, and getting this backwards
+    //      produces a program full of exercises with no sets/reps.
+    //   2. The client's own data is DROPPED — results, rpe, isComplete. A program
+    //      is a template; baking one person's logged sets into it would hand every
+    //      future client Stephanie's numbers as if they were the prescription.
+    const workoutToProgramDay = (w, block) => {
+        const isAlt = block === 'alternative';
+        const exercises = (isAlt ? w.alternative?.exercises : w.exercises) || [];
+        const title = isAlt ? (w.alternative?.label || 'Alternativa') : (w.title || 'Entrenamiento');
+        if (w.isRest && !exercises.length) {
+            return { name: title, isRest: true, isActiveRest: w.restType === 'active_rest', exercises: [] };
+        }
+        return {
+            name: title,
+            isRest: false,
+            isActiveRest: false,
+            // Warm-up and cooldown belong to the DAY, not to one of its routines,
+            // so the alternative block deliberately carries neither.
+            warmup:        isAlt ? '' : (w.warmup || ''),
+            warmupVideo:   isAlt ? '' : (w.warmupVideoUrl || ''),
+            warmupItems:   isAlt ? [] : (w.warmupItems || []).map(i => ({ id: i.id, name: i.name || '', videoUrl: i.videoUrl || '' })),
+            cooldown:      isAlt ? '' : (w.cooldown || ''),
+            cooldownVideo: isAlt ? '' : (w.cooldownVideoUrl || ''),
+            cooldownItems: isAlt ? [] : (w.cooldownItems || []).map(i => ({ id: i.id, name: i.name || '', videoUrl: i.videoUrl || '' })),
+            exercises: exercises.map(ex => ({
+                name:         ex.name || '',
+                stats:        ex.instructions || '',   // prescription, NOT ex.results
+                video:        ex.videoUrl || '',
+                isSuperset:   ex.isSuperset   || false,
+                supersetHead: ex.supersetHead || false,
+            })),
+        };
+    };
+
+    // A plain-text rendering of the same day, for pasting into any text field.
+    const programDayToText = (d) => {
+        const lines = [d.name || 'Entrenamiento'];
+        if (d.warmup) lines.push('', 'Calentamiento:', d.warmup);
+        (d.warmupItems || []).forEach(i => { if (i.name) lines.push(`- ${i.name}`); });
+        if (d.exercises?.length) {
+            lines.push('', 'Ejercicios:');
+            d.exercises.forEach((ex, i) => {
+                lines.push(`${i + 1}. ${ex.name}${ex.stats ? ` — ${ex.stats}` : ''}`);
+            });
+        }
+        if (d.cooldown) lines.push('', 'Enfriamiento:', d.cooldown);
+        (d.cooldownItems || []).forEach(i => { if (i.name) lines.push(`- ${i.name}`); });
+        return lines.join('\n');
+    };
+
     // Thin readers so the call sites below stay as legible as the old variables.
     const copiedDay       = () => DayClipboard.get()?.data   || null;
     const copiedDaySource = () => DayClipboard.get()?.source || null;
@@ -3485,59 +3544,6 @@ document.addEventListener('DOMContentLoaded', () => {
         // paste is discoverable.
         renderCalendarClipboardChip();
 
-    // Turn a saved ClientWorkout back into a PROGRAM day — the exact inverse of
-    // the server's programDayToWorkout() (server.js). Two things matter here:
-    //
-    //   1. `instructions` becomes `stats`. The two sides of the app genuinely use
-    //      different field names for the prescription, and getting this backwards
-    //      produces a program full of exercises with no sets/reps.
-    //   2. The client's own data is DROPPED — results, rpe, isComplete. A program
-    //      is a template; baking one person's logged sets into it would hand every
-    //      future client Stephanie's numbers as if they were the prescription.
-    const workoutToProgramDay = (w, block) => {
-        const isAlt = block === 'alternative';
-        const exercises = (isAlt ? w.alternative?.exercises : w.exercises) || [];
-        const title = isAlt ? (w.alternative?.label || 'Alternativa') : (w.title || 'Entrenamiento');
-        if (w.isRest && !exercises.length) {
-            return { name: title, isRest: true, isActiveRest: w.restType === 'active_rest', exercises: [] };
-        }
-        return {
-            name: title,
-            isRest: false,
-            isActiveRest: false,
-            // Warm-up and cooldown belong to the DAY, not to one of its routines,
-            // so the alternative block deliberately carries neither.
-            warmup:        isAlt ? '' : (w.warmup || ''),
-            warmupVideo:   isAlt ? '' : (w.warmupVideoUrl || ''),
-            warmupItems:   isAlt ? [] : (w.warmupItems || []).map(i => ({ id: i.id, name: i.name || '', videoUrl: i.videoUrl || '' })),
-            cooldown:      isAlt ? '' : (w.cooldown || ''),
-            cooldownVideo: isAlt ? '' : (w.cooldownVideoUrl || ''),
-            cooldownItems: isAlt ? [] : (w.cooldownItems || []).map(i => ({ id: i.id, name: i.name || '', videoUrl: i.videoUrl || '' })),
-            exercises: exercises.map(ex => ({
-                name:         ex.name || '',
-                stats:        ex.instructions || '',   // prescription, NOT ex.results
-                video:        ex.videoUrl || '',
-                isSuperset:   ex.isSuperset   || false,
-                supersetHead: ex.supersetHead || false,
-            })),
-        };
-    };
-
-    // A plain-text rendering of the same day, for pasting into any text field.
-    const programDayToText = (d) => {
-        const lines = [d.name || 'Entrenamiento'];
-        if (d.warmup) lines.push('', 'Calentamiento:', d.warmup);
-        (d.warmupItems || []).forEach(i => { if (i.name) lines.push(`- ${i.name}`); });
-        if (d.exercises?.length) {
-            lines.push('', 'Ejercicios:');
-            d.exercises.forEach((ex, i) => {
-                lines.push(`${i + 1}. ${ex.name}${ex.stats ? ` — ${ex.stats}` : ''}`);
-            });
-        }
-        if (d.cooldown) lines.push('', 'Enfriamiento:', d.cooldown);
-        (d.cooldownItems || []).forEach(i => { if (i.name) lines.push(`- ${i.name}`); });
-        return lines.join('\n');
-    };
 
     const copyCalendarDay = async (dateStr, block) => {
         const w = window._calendarWorkouts?.[dateStr];
@@ -8803,7 +8809,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const renderCalendarClipboardChip = () => {
         let chip = document.getElementById('calendar-clipboard-chip');
         const count = copiedMultiDayData?.length || 0;
-        if (!count) { chip?.remove(); return; }
+        // The program-day chip describes the same clipboard (the multi-day copy
+        // parks its first day there), so only one of the two ever shows.
+        if (!count || copiedDay()) { chip?.remove(); return; }
         if (!chip) {
             chip = document.createElement('div');
             chip.id = 'calendar-clipboard-chip';
@@ -8833,7 +8841,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const hasUndo = lastPastedWorkouts && lastPastedWorkouts.length > 0;
         // The clipboard chip already renders its own Deshacer button when the
         // clipboard is active — don't show a second one on top of it.
-        const clipboardActive = (copiedMultiDayData?.length || 0) > 0 || !!copiedWorkoutData;
+        // Mirrors the condition the two chips actually render under — otherwise the
+        // pill hides itself for a chip that is not on screen, and Deshacer vanishes.
+        const clipboardActive = !!copiedDay()
+            || ((copiedMultiDayData?.length || 0) > 0)
+            || !!copiedWorkoutData;
         if (!hasUndo || clipboardActive) { pill?.remove(); return; }
         if (!pill) {
             pill = document.createElement('div');
@@ -8862,6 +8874,58 @@ document.addEventListener('DOMContentLoaded', () => {
             renderCalendarUndoPill();
             renderCalendarClipboardChip();
         });
+    };
+
+    // Strip the CLIENT's own data out of a saved workout before it goes on the
+    // clipboard. A copy is a template: pasting Emilio's week onto Chris must not
+    // hand Chris Emilio's logged weights, his RPEs or his completion checkmarks.
+    // The per-day copy button already did this (workoutToProgramDay drops them);
+    // the selection bar copied the raw saved document, results and all.
+    const stripClientData = (w) => {
+        const scrub = (ex) => {
+            const e = { ...ex };
+            delete e.results; delete e.rpe; delete e.isComplete; delete e.clientNote;
+            return e;
+        };
+        const clean = { ...w };
+        ['_id', 'clientId', 'isComplete', 'isMissed', 'mood', 'completedAt', 'clientNotes', 'rpe']
+            .forEach(k => delete clean[k]);
+        clean.exercises = (w.exercises || []).map(scrub);
+        if (w.alternative) {
+            clean.alternative = { ...w.alternative, exercises: (w.alternative.exercises || []).map(scrub) };
+        }
+        return clean;
+    };
+
+    // ── Cross-window calendar sync ───────────────────────────────────────────
+    // Deleting or pasting days writes to the SERVER, so a second window showing
+    // the same client went on painting rows that no longer existed until it was
+    // reloaded — the delete "didn't work between windows". localStorage is the
+    // same cross-window channel the clipboards use: the window that made the
+    // change announces which dates it touched, and every other window holding
+    // that client re-reads just those dates and repaints them.
+    const CAL_SYNC_KEY = 'fbs_cal_changed';
+    const broadcastCalendarChange = (clientId, dates) => {
+        const list = [...new Set((dates || []).filter(Boolean))];
+        if (!clientId || !list.length) return;
+        try {
+            // `nonce`: the storage event does not fire when the value written is
+            // byte-identical to the one already there, and deleting the same dates
+            // twice in the same millisecond would otherwise go unannounced.
+            localStorage.setItem(CAL_SYNC_KEY, JSON.stringify({
+                clientId, dates: list, at: Date.now(), nonce: Math.random(),
+            }));
+        } catch { /* storage unavailable — this window is still correct */ }
+    };
+    const applyCalendarChange = async (payload) => {
+        // Only the windows looking at that same client care.
+        if (!payload || !payload.clientId || payload.clientId !== currentClientViewId) return;
+        for (const dateStr of payload.dates || []) {
+            try {
+                const r = await apiFetch(`/api/client-workouts/${currentClientViewId}/${dateStr}`);
+                paintCalendarCellFromWorkout(dateStr, r.ok ? await r.json() : null);
+            } catch { /* a network blip must not blank a cell that may still have content */ }
+        }
     };
 
     // Track the most recent calendar change(s) for undo. { dateStr, originalWorkout }
@@ -8949,8 +9013,12 @@ document.addEventListener('DOMContentLoaded', () => {
         copiedWorkoutData  = null;
         XStore.del('fbs_copiedMultiDay');
         XStore.del('fbs_copiedWorkout');
+        // The multi-day copy also parks its first day on the program-day clipboard,
+        // so "Terminar" has to clear that too or the cells stay stuck on "Pegar".
+        DayClipboard.clear();
         renderCalendarClipboardChip();
         renderCalendarUndoPill();
+        syncCopyPasteButtons();
     };
 
     // Undo the last recorded calendar change(s) — paste, manual edit, rest-day
@@ -8999,6 +9067,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.error('Error undoing calendar change:', e);
             }
         }
+        broadcastCalendarChange(currentClientViewId, lastPastedWorkouts.map(i => i.dateStr));
         lastPastedWorkouts = []; // clear undo history after undo — the restored state is the new baseline
         renderCalendarClipboardChip();
         renderCalendarUndoPill();
@@ -9018,7 +9087,7 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const response = await apiFetch(`/api/client-workouts/${currentClientViewId}/${dateStr}`);
                 if(response.ok) {
-                    const workout = await response.json();
+                    const workout = stripClientData(await response.json());
                     const thisDate = new Date(dateStr + 'T00:00:00');
                     const dayOffset = Math.round((thisDate - baseDate) / (1000 * 60 * 60 * 24));
                     workoutsWithOffsets.push({ workout, dayOffset });
@@ -9033,14 +9102,45 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        copiedMultiDayData = workoutsWithOffsets;
-        copiedWorkoutData = null; // Clear single-day copy
-        clearProgramClipboard(); // a calendar copy supersedes a copied program day
-        XStore.set('fbs_copiedMultiDay', copiedMultiDayData);
+        // ── Publish to the SHARED clipboard, exactly like the per-day button ──
+        // This bar used to write ONLY the calendar's multi-day clipboard, which no
+        // other screen reads — and then wiped the program-day clipboard on top of
+        // that. So selecting a day here and switching to the program builder found
+        // nothing, and every cell still said "Copiar". The first selected day now
+        // goes on the program-day clipboard, which is the one every window watches.
+        const firstDay = workoutToProgramDay(workoutsWithOffsets[0].workout, 'main');
+        DayClipboard.set(firstDay, null);
+
+        // Only a real multi-day selection keeps the spacing-preserving clipboard;
+        // one selected day behaves identically to the per-day copy button, down to
+        // which paste path runs.
+        if (workoutsWithOffsets.length > 1) {
+            copiedMultiDayData = workoutsWithOffsets;
+            XStore.set('fbs_copiedMultiDay', copiedMultiDayData);
+        } else {
+            copiedMultiDayData = null;
+            XStore.del('fbs_copiedMultiDay');
+        }
+        copiedWorkoutData = null;
         XStore.del('fbs_copiedWorkout');
+
+        // And a readable version on the SYSTEM clipboard, so the same click also
+        // serves a paste into a message, a note, or any ordinary text field.
+        try {
+            await navigator.clipboard.writeText(
+                workoutsWithOffsets
+                    .map(it => programDayToText(workoutToProgramDay(it.workout, 'main')))
+                    .join('\n\n———\n\n')
+            );
+        } catch { /* a denied clipboard permission must not break the structured copy */ }
+
         window.clearCopySelection();
         renderCalendarClipboardChip(); // persistent chip: stays until "Terminar"
-        showToast(`${workoutsWithOffsets.length} día${workoutsWithOffsets.length > 1 ? 's' : ''} copiado${workoutsWithOffsets.length > 1 ? 's' : ''}. Usa el botón "Pegar" en el día donde quieres que inicie.`, 'success');
+        syncCopyPasteButtons();        // this window's cells → "Pegar", like the per-day button
+        const n = workoutsWithOffsets.length;
+        showToast(n > 1
+            ? `${n} días copiados — pégalos en otro día, en un programa o en otra ventana.`
+            : `«${firstDay.name}» copiado — pégalo en otro día, en un programa o en otra ventana.`, 'success');
     };
 
     window.clearCopySelection = () => {
@@ -9059,6 +9159,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!yes) return;
 
         const datesToDelete = [...selectedCopyDays];
+        const deletedDates = [];
         let deleted = 0;
         lastPastedWorkouts = []; // start a fresh undo batch covering this whole bulk delete
         for (const dateStr of datesToDelete) {
@@ -9067,16 +9168,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const res = await apiFetch(`/api/client-workouts/${currentClientViewId}/${dateStr}`, { method: 'DELETE' });
                 if (res.ok) {
                     deleted++;
-                    // Clear the cell UI
-                    const cell = document.getElementById(`day-${dateStr}`);
-                    if (cell) {
-                        const area = cell.querySelector('.content-area');
-                        if (area) area.innerHTML = '';
-                        const cb = cell.querySelector('.copy-day-checkbox');
-                        if (cb) cb.classList.add('hidden');
-                    }
-                    // Remove from in-memory cache
-                    if (window._calendarWorkouts) delete window._calendarWorkouts[dateStr];
+                    deletedDates.push(dateStr);
+                    // Same painter the rest of the calendar uses, so an emptied day
+                    // gets the "+" placeholder back instead of a blank cell.
+                    paintCalendarCellFromWorkout(dateStr, null);
                 }
             } catch (e) {
                 console.error('Error deleting workout:', e);
@@ -9085,6 +9180,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         window.clearCopySelection();
         if (deleted > 0) commitUndoPoint();   // deletions landed — offer "Deshacer"
+        // Any other window on this client is now showing days that no longer exist.
+        broadcastCalendarChange(currentClientViewId, deletedDates);
         showToast(`${deleted} día${deleted > 1 ? 's' : ''} borrado${deleted > 1 ? 's' : ''} exitosamente.`, 'success');
     };
 
@@ -9263,7 +9360,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // client-calendar window and the program-builder window's cells flip to
     // "Pegar" on the spot, with the chip appearing, no refresh needed.
     window.addEventListener('storage', (e) => {
-        if (e.key === DAY_CLIP_KEY) { syncCopyPasteButtons(); return; }
+        if (e.key === DAY_CLIP_KEY) { renderCalendarClipboardChip?.(); syncCopyPasteButtons(); return; }
+        if (e.key === CAL_SYNC_KEY) {
+            // Another window deleted or pasted days on a client's calendar.
+            try { applyCalendarChange(JSON.parse(e.newValue || 'null')); } catch { /* ignore a corrupt blob */ }
+            return;
+        }
         // The other two are mirrored into module-level variables, so the other
         // window has to re-read them — the event carries the change, but these
         // call sites all read the variable, not storage.
@@ -9305,6 +9407,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const _clip = copiedDay();
         if (!_clip) { chip?.remove(); return; }
         const label = _clip.name || 'Día';
+        const extra = (copiedMultiDayData?.length || 0) > 1 ? copiedMultiDayData.length - 1 : 0;
         if (!chip) {
             chip = document.createElement('div');
             chip.id = 'program-clipboard-chip';
@@ -9315,7 +9418,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ActionRail.add(chip, { sticky: true });
         }
         chip.innerHTML = `
-            <span class="flex items-center gap-2"><i class="fas fa-clipboard text-[#FFDB89]/60"></i>Copiado: <span class="text-white max-w-[10rem] truncate">${escHtml(label)}</span></span>
+            <span class="flex items-center gap-2"><i class="fas fa-clipboard text-[#FFDB89]/60"></i>Copiado: <span class="text-white max-w-[10rem] truncate">${escHtml(label)}</span>${extra ? `<span class="text-[11px] font-normal text-[#FFDB89]/60">+${extra} día${extra > 1 ? 's' : ''}</span>` : ''}</span>
             <span class="text-[11px] font-normal text-[#FFDB89]/40 hidden sm:inline">— pega en el programa o en el calendario de un cliente</span>
             <button id="clear-program-clipboard" class="ml-1 flex items-center gap-1 text-[11px] font-bold text-red-400/70 hover:text-red-400 border border-red-400/30 hover:border-red-400/60 rounded-full px-2.5 py-1 transition">
                 <i class="fas fa-times text-[10px]"></i>Terminar
@@ -12580,9 +12683,12 @@ document.addEventListener('DOMContentLoaded', () => {
             if (nutriTab) nutriTab.click();
             
         } else if (action === 'paste') {
-            // PASTE — a program day copied from the builder takes precedence; then
-            // the calendar's own multi-day / single-day clipboards.
-            if (copiedDay()) {
+            // PASTE — a program day copied from the builder takes precedence, EXCEPT
+            // when a real multi-day selection is on the clipboard: that one also
+            // parks its first day on the program-day clipboard (so other windows can
+            // paste it), and inside a calendar the spacing-preserving paste is what
+            // was actually asked for.
+            if (copiedDay() && !(copiedMultiDayData?.length > 1)) {
                 if (!currentClientViewId) { showToast('Abre el calendario de un cliente para pegar aquí.', 'info'); return; }
                 const dayData = copiedDay();
                 // Confirm before overwriting an existing routine on that date
@@ -12636,11 +12742,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }
                 // Keep the clipboard active so the same routine can be pasted onto more dates.
+                broadcastCalendarChange(currentClientViewId, [dateStr]);
                 showToast(`✓ "${dayData.name || 'Rutina'}" pegada el ${dateStr}.`, 'success');
 
             } else if(copiedMultiDayData && copiedMultiDayData.length > 0) {
                 // MULTI-DAY PASTE: preserve spacing from original
                 const pasteStartDate = new Date(dateStr + 'T00:00:00');
+                const pastedDates = [];
                 let successCount = 0;
                 lastPastedWorkouts = []; // reset undo history for this new paste
 
@@ -12669,6 +12777,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         });
                         if(response.ok) {
                             successCount++;
+                            pastedDates.push(targetDateStr);
                             window._calendarWorkouts[targetDateStr] = pastedWorkout;
                             const targetCellId = `day-${targetDateStr}`;
                             const cell = document.getElementById(targetCellId);
@@ -12711,6 +12820,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         console.error('Error pasting workout:', e);
                     }
                 }
+                broadcastCalendarChange(currentClientViewId, pastedDates);
                 showToast(`${successCount} workout${successCount > 1 ? 's' : ''} pegado${successCount > 1 ? 's' : ''} exitosamente.`, 'success');
                 if (successCount > 0) commitUndoPoint(); // pastes landed — offer "Deshacer"
                 // Keep the clipboard active so the same days can be pasted onto more
@@ -12750,6 +12860,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             const cb = cell.querySelector('.copy-day-checkbox');
                             if(cb) cb.classList.remove('hidden');
                         }
+                        broadcastCalendarChange(currentClientViewId, [dateStr]);
                         showToast('Workout pegado exitosamente.', 'success');
                         commitUndoPoint(); // paste landed — offer "Deshacer"
                         copiedWorkoutData = null;
@@ -14573,7 +14684,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         // Dismiss the persistent clipboard (multi-paste) chip
-        if (target.id === 'clear-program-clipboard') { clearProgramClipboard(); return; }
+        if (target.id === 'clear-program-clipboard') { window.clearCalendarClipboard(); return; }
         if (target.classList.contains('action-paste')) {
             if (!copiedDay()) return; // shouldn't happen — button only appears after copy
             const prog = programsCache.find(p => (p._id == currentProgramId) || (p.id == currentProgramId));

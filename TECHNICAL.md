@@ -6278,3 +6278,76 @@ keeps its JavaScript; `cache-control: max-age=0` only governs the next *fetch*,
 and nothing refetches `app.js` until a reload. Same failure mode as the SETENS
 stale-tab bug. **After any change to `app.js`, say so explicitly: the fix is not
 live for anyone whose tab predates it.**
+
+### Even then, the selection bar was a fourth story
+
+Three clipboards sharing one storage mechanism still did not make the
+checkbox-selection bar work, because *that bar never wrote the clipboard the
+other window reads*. It wrote only `fbs_copiedMultiDay`, which nothing outside
+the calendar consults, and then called `clearProgramClipboard()` on top of that —
+actively erasing the one clipboard the program builder *does* read. Sharing the
+storage was necessary and not sufficient: the data was shared, and it was the
+wrong data.
+
+Two buttons that look like the same verb have to produce the same artifact. The
+rule now is that **every copy path ends with a program day on `DayClipboard`**:
+
+| Copy path | `DayClipboard` | `fbs_copiedMultiDay` | System clipboard |
+|---|---|---|---|
+| Per-day button on a calendar card | the day | — | the day, as text |
+| Selection bar, 1 day selected | the day | — | the day, as text |
+| Selection bar, N days selected | the first day | all N, with offsets | all N, as text |
+
+`workoutToProgramDay` and `programDayToText` had to come out of
+`window.openClientProfile` to make that possible — they were nested inside it, so
+the selection bar could not call them even though it needed exactly their output.
+A helper that two features need does not belong inside one of them.
+
+Because a multi-day copy now sets both, the calendar's paste precedence had to be
+stated rather than assumed: a program day wins **unless** a real multi-day
+selection (`length > 1`) is on the clipboard, in which case the spacing-preserving
+paste is plainly what was asked for. One day selected therefore runs the exact
+same paste path as the per-day button — same code, not merely similar behaviour.
+
+Only one chip shows, since both describe the same clipboard: the calendar's chip
+stands down whenever a program day is on the clipboard, and the program chip
+gains a `+N días` suffix. "Terminar" on either now clears *everything*, which it
+had to, or the cells stay stuck on "Pegar" over an empty clipboard.
+
+### Copying someone's workout was copying their results
+
+`copySelectedDays` put the raw saved `ClientWorkout` documents on the clipboard —
+`results`, `rpe`, `isComplete`, `mood`, `clientNotes` and all. Pasting Emilio's
+week onto Chris therefore handed Chris Emilio's logged weights and his completion
+checkmarks as if they were the prescription. The per-day button never had this
+bug because `workoutToProgramDay` drops those fields on principle: a copy is a
+template. `stripClientData` now applies the same rule to the multi-day path,
+including inside the `alternative` block, which is easy to forget because it
+holds a second, parallel exercise array.
+
+### Deleting days in one window left them on screen in the other
+
+The clipboard was only half of it. "Borrar" writes to the server, so a second
+window on the same client went on painting rows that no longer existed — the
+delete "didn't work between windows" in exactly the way a copy didn't.
+
+`fbs_cal_changed` is the same localStorage channel used as an event bus rather
+than a store: the window that changed something announces `{clientId, dates}`,
+and every other window holding **that** client re-reads just those dates and
+repaints them through `paintCalendarCellFromWorkout`. A window on a different
+client ignores it. Wired into the bulk delete, all three paste paths, and undo.
+
+Two details that are not optional:
+
+- **A nonce.** The `storage` event does not fire when the value written is
+  byte-identical to what is already there. Deleting the same dates twice would
+  otherwise be silently swallowed the second time.
+- **Re-read, don't trust the payload.** The announcement carries only *which*
+  dates changed, never what they changed to. The receiving window asks the server.
+  A payload carrying the new content would go stale the moment a third window
+  touched the same day.
+
+Verified in three real windows: two on the same client, one on another. The copy
+propagates for one day and for three (with `+2 días`), "Terminar" clears it
+everywhere, a delete announcement repaints in the same-client window, fires
+correctly when repeated, and is ignored by the window on the other client.
