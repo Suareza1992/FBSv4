@@ -6,11 +6,25 @@
             <h1 class="text-xl md:text-3xl font-bold text-[#FFDB89]">Mi Entrenamiento</h1>
             <p class="text-[#FFDB89]/40 mt-1" id="client-program-name">Cargando...</p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
             <span id="current-date-display" class="text-sm font-bold bg-[#FFDB89]/15 text-[#FFDB89] px-3 py-1 rounded-full border border-[#FFDB89]/30">Hoy</span>
             <button id="scroll-to-today-btn" class="text-xs font-bold px-3 py-1.5 rounded-full bg-[#FFDB89]/10 text-[#FFDB89] border border-[#FFDB89]/25 hover:bg-[#FFDB89]/20 transition">
                 <i class="fas fa-crosshairs mr-1"></i>Ir a Hoy
             </button>
+
+            <!-- Rest timer, started WITHOUT leaving the program. The counting lives in
+                 rest-timer.js, so the floating pill keeps it visible while the client
+                 scrolls their routine; these are just presets. -->
+            <div class="flex items-center gap-1 pl-1 ml-1 border-l border-[#FFDB89]/15">
+                <i class="fas fa-stopwatch text-[#FFDB89]/40 text-xs mr-0.5" title="Descanso"></i>
+                <button class="rest-preset text-xs font-bold px-2 py-1.5 rounded-full bg-[#FFDB89]/10 text-[#FFDB89] border border-[#FFDB89]/25 hover:bg-[#FFDB89]/20 transition" data-sec="45">45s</button>
+                <button class="rest-preset text-xs font-bold px-2 py-1.5 rounded-full bg-[#FFDB89]/10 text-[#FFDB89] border border-[#FFDB89]/25 hover:bg-[#FFDB89]/20 transition" data-sec="60">1:00</button>
+                <button class="rest-preset text-xs font-bold px-2 py-1.5 rounded-full bg-[#FFDB89]/10 text-[#FFDB89] border border-[#FFDB89]/25 hover:bg-[#FFDB89]/20 transition" data-sec="90">1:30</button>
+                <button class="rest-preset text-xs font-bold px-2 py-1.5 rounded-full bg-[#FFDB89]/10 text-[#FFDB89] border border-[#FFDB89]/25 hover:bg-[#FFDB89]/20 transition" data-sec="120">2:00</button>
+                <button id="rest-stopwatch-btn" class="text-xs font-bold px-2 py-1.5 rounded-full bg-[#FFDB89]/10 text-[#FFDB89] border border-[#FFDB89]/25 hover:bg-[#FFDB89]/20 transition" title="Cronómetro libre">
+                    <i class="fas fa-play"></i>
+                </button>
+            </div>
         </div>
     </div>
 

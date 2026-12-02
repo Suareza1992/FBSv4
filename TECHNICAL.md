@@ -3989,7 +3989,7 @@ looked-up base), back to 10 oz → 82.
 
 ## 45. Client screen: invite button, double-click guard (recovered from an old worktree)
 
-While cleaning up the leftover `.claude/worktrees/` folders, one of them
+While cleaning up some leftover worktree folders, one of them
 (`youthful-hodgkin-9fb1a9`) held **uncommitted work from 23 April** that existed nowhere else: four small
 fixes to the add / edit client modal, written against the April code. `app.js` has changed a lot since, so the
 file was not copied back; the four changes were **re-applied by hand to the current code** and tested.
@@ -6034,3 +6034,211 @@ database (the header has the command). Verified by reverting the fix: 5 of the 9
 including *"and that client CAN SIGN IN"*, and the duplicate POST returns 200 with a
 second account written.
 
+
+## 67. The blog belongs to the brand, not to every trainer
+
+Five blog routes were guarded with this:
+
+```js
+if (req.user.role !== 'trainer' && req.user.role !== 'admin')
+    return res.status(403).json({ message: 'Acceso restringido.' });
+```
+
+Every trainer passes that check, so every trainer could publish, edit and delete
+articles on the public site. The blog is the brand's own voice; authoring it is not
+a per-trainer capability.
+
+All five (`GET /api/blog/all`, `POST /api/blog/cover`, `POST /api/blog`,
+`PATCH /api/blog/:id`, `DELETE /api/blog/:id`) now run the existing
+`requireSuperadmin` middleware. The two public reads are untouched, so the landing
+page still works for everyone.
+
+**Gated on the flag, not the email.** `requireSuperadmin` resolves `isSuperadmin`
+from the database through `getActor`, not from the JWT — so a token minted before a
+permission change cannot carry stale authority, and the rule survives the account
+changing its email address. On the cover-upload route the guard was placed *before*
+multer, so an unauthorised upload is refused without buffering the file first.
+
+Both front doors were hidden to match: the web nav link is now `hidden` and revealed
+by `revealSuperadminNav()` (the same mechanism Entrenadores uses), and on mobile the
+Blog row moved inside the `isSuperadmin` block in `perfil.tsx`. The mobile `/blog`
+route is a full editor — create, cover upload, PATCH, delete — so leaving the row
+visible would have offered trainers an editor that 403s on save.
+
+## 68. The timer had to leave the screen it lived on
+
+The Cronómetro was a *view that owned its own state*, on both platforms. On mobile
+`/cronometro` is a pushed screen holding `useState`, so navigating back to check the
+next exercise destroyed the count. On web, `initClockModule()` reset the mode to
+CLOCK and zeroed the counters **on every open**, so even returning to the section
+lost it. A rest timer you cannot look away from is not a rest timer.
+
+The state moved out — `public/rest-timer.js` and `lib/timer.ts` — and the screens
+became windows onto it. A floating pill (web: parked on `<body>` so `updateContent()`
+cannot take it with the content container; mobile: a sibling of the `Stack`, not a
+screen in it) keeps the count visible while the client reads their program, and the
+program view can start a rest without navigating at all.
+
+### An anchor, not a counter
+
+This is the part that matters. The old code accumulated elapsed time inside a
+`setInterval`. That is wrong in three ways that all bite a phone in a gym:
+
+- a backgrounded tab is throttled to roughly once a minute, and iOS suspends JS
+  timers outright when the screen locks, so the count silently falls behind;
+- unmounting the view killed the interval and the count with it;
+- any tick that never arrives is time lost permanently.
+
+Now the state holds `anchor`, an absolute epoch timestamp, and elapsed time is
+*derived*: `accum + (now - anchor)`. The interval only drives repainting, so a
+dropped tick costs a frame, never a second. Lock the phone mid-set and the number is
+still right, because nothing was ever being counted. The same property is what lets
+the web timer survive a page reload — an absolute anchor still means something after
+the JS context is gone. Verified: 1.5 s before a reload, 6.3 s after, continuous with
+the wall clock.
+
+A found bug while testing: the tick notified subscribers but never repainted the pill,
+which is rendered imperatively rather than being a subscriber. The readout froze at
+its start value while the timer underneath counted on correctly.
+
+## 69. Interval mode derives the phase instead of advancing it
+
+An interval workout is a round of `exercises` work bouts separated by `activeRestSec`,
+followed by `fullRestSec` before the next round, with `totalSec` capping the session
+(0 = no cap). Durations move on a 5-second grid; the cap moves in minutes, because
+nobody sets a 32-minute-35-second workout.
+
+The phase is **computed from elapsed time**, never stored — the same reasoning as the
+anchor. A phase machine that advances on ticks drifts and breaks when the phone
+sleeps; arithmetic over an absolute elapsed value cannot:
+
+```
+round  = floor(elapsed / roundDuration) + 1
+within = elapsed % roundDuration        → walk the segments to find the phase
+```
+
+Verified second by second against a 20-second round (5 s work, 5 s short rest,
+2 exercises, 5 s round rest): `active#1 → shortRest → active#2 → fullRest → round 2`,
+with the round counter incrementing exactly on the boundary. The cap was verified
+separately — a 60-second session stopped at exactly 60 s with the completion cue.
+
+Phase changes fire an audible/haptic cue from the *store*, not from a screen: the
+client is mid-burpee and is not looking at the phone, which is the entire point.
+Completion is detected in the tick for the same reason — the old countdown's alert
+lived in the Cronómetro screen, so it was simply missed whenever the client was
+anywhere else.
+
+**Presets live on the user, not on the device.** `intervalPresets` is an array on
+`UserSchema`, which means a routine saved on the web is there on the phone, and
+survives a reinstall. It is user-supplied data that gets stored and served back, so
+`PUT /api/me` rebuilds it field by field — a bounded number of presets, a bounded
+name, every duration coerced, clamped and snapped to the 5-second grid — rather than
+trusting the body. Saving overwrites a preset of the same name instead of piling up
+near-identical copies.
+
+The gate before the first interval ("¡HORA DE HACER O MORIR!") is a requested
+feature, not a nag: it is the moment the client commits, and it shows them the plan
+they are committing to.
+
+**Layout note.** `#clock-module-root` was `overflow: hidden`, which clipped the
+panel's lower half — the fifth stepper, the summary and the presets — on short
+screens. It is now `overflow-y: auto`, and `fitClockToContainer()` reserves 430px
+instead of 120px while the panel is open, scaling the dial down to 0.42 so everything
+fits without scrolling.
+
+## 70. The results were saved, but nowhere the client could see it
+
+A client reported not being able to find a way to save their sets. The data was in
+fact being saved — `scheduleResultsSave()` has always PATCHed on an 800 ms debounce —
+but two things made that both invisible and, in one narrow case, untrue.
+
+**Invisible.** The only feedback was a single `<span id="client-results-indicator">`
+in the *"Ejercicios" section header*. Type into exercise 6 of 9 and that span is
+scrolled off the top of the modal, and it clears itself after two seconds. From the
+client's seat there was no save affordance anywhere near the field they were typing
+in, so the rational assumption is that nothing is being saved.
+
+**Untrue, narrowly.** `input` was the only trigger. Type a set and close the day
+inside 800 ms and the PATCH never fired. Nothing warned anyone, because from the
+app's point of view nothing had happened yet.
+
+Three changes:
+
+- **A per-card chip** next to *Mis resultados*, showing `Guardar` / `Guardando` /
+  `Guardado` / `Reintentar` for that exercise. It is deliberately a `<button>`, not a
+  label: passive and disabled once saved, but a real control the moment anything is
+  unsaved or a save has failed. All three edit paths — the results text, the RPE
+  buttons and the completion toggle — mark their own card.
+- **Blur commits immediately.** `flushResultsSave()` cancels the debounce and PATCHes
+  now, so moving to the next exercise is a save point.
+- **A flush when the page is hidden**, using `fetch(..., { keepalive: true })` so the
+  request outlives the page. `visibilitychange` is the trigger that matters on iOS;
+  `pagehide` is there too, but it is not guaranteed to fire on that platform. The
+  listener is detached through `window.__fbsDetachResultsFlush` when the day view is
+  replaced, so stale listeners cannot PATCH a workout the client has navigated away
+  from.
+
+A manual-save *button* was considered and rejected as the primary fix: sitting next
+to a working autosave, it teaches the client that saving is their job and that
+anything they did not press is lost. The chip gives the same reassurance and the same
+escape hatch without transferring the responsibility.
+
+Worth noting the mobile app already had this right — `hoy.tsx` saves `onBlur` per
+exercise and shows a per-card `justSaved` flag. The web was the outlier.
+
+## 71. The day clipboard lived in one tab's memory
+
+A trainer had a client's calendar open in one window and the program builder in
+another, and could not copy a day between them. Two separate causes.
+
+**The clipboard was a variable.**
+
+```js
+let copiedProgramDayData = null;   // app.js, before
+```
+
+Two browser windows are two JavaScript contexts. Copying in one wrote to a
+variable the other could never see, and nothing in the UI explained why — the
+second window simply kept offering "Copiar" as though nothing had been copied.
+
+It now lives in `localStorage` under `fbs_day_clipboard`, which every same-origin
+window shares. The `storage` event fires in the *other* windows when one writes,
+so a copy in the calendar window flips the builder window's cells to "Pegar" and
+raises the chip immediately, with no refresh. Reads are guarded (private mode and
+blocked storage both throw) and entries expire after 12 hours, so yesterday's copy
+cannot quietly reappear and get pasted over something.
+
+**The flow was one-way.** `copiedProgramDayData` could only ever be filled from a
+program-builder day cell. A client's calendar could *receive* a paste but never
+give one — so "build a program out of what actually worked for this client" was
+impossible even inside a single window. Each day card in the client calendar now
+carries a copy button.
+
+### The mapping is the dangerous part
+
+`workoutToProgramDay()` is the exact inverse of the server's
+`programDayToWorkout()`, and two details matter:
+
+- **`instructions` ⇄ `stats`.** The program side and the workout side genuinely
+  use different field names for the prescription. Invert it wrongly and you get a
+  program whose every exercise has no sets or reps, silently.
+- **The client's own data is dropped** — `results`, `rpe`, `isComplete`. A program
+  is a template. Copying Stephanie's Monday with her logged numbers attached would
+  hand every future client *her* sets as if they were the prescription.
+
+The alternative block is handled separately: it takes `alternative.label` and
+`alternative.exercises`, and deliberately carries no warm-up or cooldown, because
+those belong to the day rather than to one of its two routines — mirroring
+`applyAltFields()` on the server.
+
+Covered by 24 assertions that load the two functions out of the shipped `app.js`
+rather than a transcription of them, including that the rendered text contains no
+logged results.
+
+**One button, two clipboards.** The same click also writes a readable version of
+the day to the *system* clipboard via `navigator.clipboard.writeText()`, so the
+one action serves both "paste this into the program builder" and "paste this into
+any text field" — which is what the trainer was originally trying to do by hand,
+selecting a paragraph with the mouse. The system-clipboard write is best-effort:
+a denied permission must not break the structured copy, which is the one that
+matters.

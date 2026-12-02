@@ -1386,6 +1386,9 @@ Hoy día, no solo me siento mejor físicamente, sino también más segura, disci
   <script src="routine-twins.js"></script>
   <script src="meal-item.js"></script>
   <script src="meal-plan-template.js"></script>
+  <!-- Owns the single shared timer + its floating pill. Must load BEFORE app.js,
+       which delegates the Cronómetro section's controls to window.FbsTimer. -->
+  <script src="rest-timer.js"></script>
   <script src="app.js"></script>
   <!-- Sesiones en vivo (WebRTC). Loads AFTER app.js because it calls showToast().
        It attaches its UI to document.body, never to mainContentArea, so a page

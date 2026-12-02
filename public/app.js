@@ -479,8 +479,41 @@ document.addEventListener('DOMContentLoaded', () => {
     let exerciseCount = 0;
     let dayNutritionState = { weekIndex: 0, dayNum: 0, targets: { cal: 2200, p: 160, c: 220, f: 65 }, meals: [] };
     let currentProgramId = null;
-    let copiedProgramDayData = null; // stores a day's data for copy/paste in program builder
-    let copiedProgramDaySource = null; // { weekIdx, dayNum } of the copied day (for title fallbacks on calendar paste)
+    // ── The day clipboard ────────────────────────────────────────────────────
+    // This used to be two plain variables, which meant the clipboard lived in ONE
+    // tab's memory: copying a day in one window and switching to another window
+    // (a very normal way to build a program from a client's calendar) found an
+    // empty clipboard, with no hint as to why. localStorage is shared by every
+    // same-origin window, and its `storage` event fires in the OTHER windows — so
+    // a copy here lights up the paste buttons there, live, without a refresh.
+    //
+    // Expires so that yesterday's copy does not quietly reappear tomorrow and get
+    // pasted over something.
+    const DAY_CLIP_KEY = 'fbs_day_clipboard';
+    const DAY_CLIP_TTL_MS = 12 * 60 * 60 * 1000;
+    const DayClipboard = {
+        get() {
+            try {
+                const raw = localStorage.getItem(DAY_CLIP_KEY);
+                if (!raw) return null;
+                const o = JSON.parse(raw);
+                if (!o || !o.data) return null;
+                if (!o.at || Date.now() - o.at > DAY_CLIP_TTL_MS) { DayClipboard.clear(); return null; }
+                return o;
+            } catch { return null; }   // private mode, blocked storage, corrupt blob
+        },
+        set(data, source) {
+            try {
+                localStorage.setItem(DAY_CLIP_KEY, JSON.stringify({
+                    data, source: source || null, at: Date.now(),
+                }));
+            } catch { /* storage unavailable — copy/paste still works in THIS tab */ }
+        },
+        clear() { try { localStorage.removeItem(DAY_CLIP_KEY); } catch { /* no-op */ } },
+    };
+    // Thin readers so the call sites below stay as legible as the old variables.
+    const copiedDay       = () => DayClipboard.get()?.data   || null;
+    const copiedDaySource = () => DayClipboard.get()?.source || null;
     let currentEditingDay = null; 
     let currentEditingWeekIndex = 0;
     let currentVideoExerciseBtn = null;
@@ -1922,7 +1955,13 @@ document.addEventListener('DOMContentLoaded', () => {
     // Show superadmin-only navigation. Reads /api/me (authoritative) and falls back
     // to the cached session so the link appears immediately on a warm load.
     const revealSuperadminNav = async () => {
-        const show = () => document.getElementById('nav-entrenadores')?.classList.replace('hidden', 'flex');
+        // Entrenadores and Blog are both superadmin-only. Blog joined the list because
+        // authoring articles is the brand's voice, not a trainer capability — the server
+        // enforces it (requireSuperadmin on every /api/blog write), so hiding the link
+        // is presentation, not the guard.
+        const SUPERADMIN_NAV = ['nav-entrenadores', 'nav-blog'];
+        const show = () => SUPERADMIN_NAV.forEach(id =>
+            document.getElementById(id)?.classList.replace('hidden', 'flex'));
         if (loadSession()?.isSuperadmin) show();
         try {
             const me = await apiGetJSON('/api/me');
@@ -3378,6 +3417,14 @@ document.addEventListener('DOMContentLoaded', () => {
                                                 <div class="text-xs text-[#FFDB89]/50 flex items-center gap-1.5">${n} ejercicio${n !== 1 ? 's' : ''} ${rank}</div>
                                             </div>
                                             ${pick}
+                                            <!-- Copies this day BOTH ways at once: the structured day onto the
+                                                 app clipboard (paste into the program builder, even in another
+                                                 window) and a readable version onto the system clipboard (paste
+                                                 into any text field). One click, no hand-selecting text. -->
+                                            <button type="button" class="cal-copy-day shrink-0 w-6 h-6 rounded-md flex items-center justify-center text-[#FFDB89]/35 hover:text-[#FFDB89] hover:bg-[#FFDB89]/10 transition"
+                                                    data-copy-date="${workout.date}" data-copy-block="${block}" title="Copiar este día">
+                                                <i class="fas fa-copy text-[11px] pointer-events-none"></i>
+                                            </button>
                                             <i class="fas fa-chevron-right text-[#FFDB89]/40 text-xs shrink-0 workout-chevron transition-transform duration-200"></i>
                                         </div>
                                         <div class="workout-expand-content hidden mt-1 border-t border-[#FFDB89]/10"></div>
@@ -3419,11 +3466,93 @@ document.addEventListener('DOMContentLoaded', () => {
         // sessionStorage), re-show the persistent chip so paste is discoverable.
         renderCalendarClipboardChip();
 
+    // Turn a saved ClientWorkout back into a PROGRAM day — the exact inverse of
+    // the server's programDayToWorkout() (server.js). Two things matter here:
+    //
+    //   1. `instructions` becomes `stats`. The two sides of the app genuinely use
+    //      different field names for the prescription, and getting this backwards
+    //      produces a program full of exercises with no sets/reps.
+    //   2. The client's own data is DROPPED — results, rpe, isComplete. A program
+    //      is a template; baking one person's logged sets into it would hand every
+    //      future client Stephanie's numbers as if they were the prescription.
+    const workoutToProgramDay = (w, block) => {
+        const isAlt = block === 'alternative';
+        const exercises = (isAlt ? w.alternative?.exercises : w.exercises) || [];
+        const title = isAlt ? (w.alternative?.label || 'Alternativa') : (w.title || 'Entrenamiento');
+        if (w.isRest && !exercises.length) {
+            return { name: title, isRest: true, isActiveRest: w.restType === 'active_rest', exercises: [] };
+        }
+        return {
+            name: title,
+            isRest: false,
+            isActiveRest: false,
+            // Warm-up and cooldown belong to the DAY, not to one of its routines,
+            // so the alternative block deliberately carries neither.
+            warmup:        isAlt ? '' : (w.warmup || ''),
+            warmupVideo:   isAlt ? '' : (w.warmupVideoUrl || ''),
+            warmupItems:   isAlt ? [] : (w.warmupItems || []).map(i => ({ id: i.id, name: i.name || '', videoUrl: i.videoUrl || '' })),
+            cooldown:      isAlt ? '' : (w.cooldown || ''),
+            cooldownVideo: isAlt ? '' : (w.cooldownVideoUrl || ''),
+            cooldownItems: isAlt ? [] : (w.cooldownItems || []).map(i => ({ id: i.id, name: i.name || '', videoUrl: i.videoUrl || '' })),
+            exercises: exercises.map(ex => ({
+                name:         ex.name || '',
+                stats:        ex.instructions || '',   // prescription, NOT ex.results
+                video:        ex.videoUrl || '',
+                isSuperset:   ex.isSuperset   || false,
+                supersetHead: ex.supersetHead || false,
+            })),
+        };
+    };
+
+    // A plain-text rendering of the same day, for pasting into any text field.
+    const programDayToText = (d) => {
+        const lines = [d.name || 'Entrenamiento'];
+        if (d.warmup) lines.push('', 'Calentamiento:', d.warmup);
+        (d.warmupItems || []).forEach(i => { if (i.name) lines.push(`- ${i.name}`); });
+        if (d.exercises?.length) {
+            lines.push('', 'Ejercicios:');
+            d.exercises.forEach((ex, i) => {
+                lines.push(`${i + 1}. ${ex.name}${ex.stats ? ` — ${ex.stats}` : ''}`);
+            });
+        }
+        if (d.cooldown) lines.push('', 'Enfriamiento:', d.cooldown);
+        (d.cooldownItems || []).forEach(i => { if (i.name) lines.push(`- ${i.name}`); });
+        return lines.join('\n');
+    };
+
+    const copyCalendarDay = async (dateStr, block) => {
+        const w = window._calendarWorkouts?.[dateStr];
+        if (!w) { showToast('No se pudo leer ese día.', 'error'); return; }
+        const day = workoutToProgramDay(w, block);
+        if (!day.exercises.length && !day.isRest) { showToast('Ese día no tiene ejercicios que copiar.', 'info'); return; }
+
+        // Source is unknown — this came from a calendar date, not a program grid —
+        // so the paste side falls back to week 0 / day 1 for its title defaults.
+        DayClipboard.set(day, null);
+        syncCopyPasteButtons();
+
+        // Also put a readable version on the SYSTEM clipboard, so the same click
+        // serves a paste into any ordinary text field. Best-effort: a denied
+        // clipboard permission must not break the structured copy, which is the
+        // one that matters.
+        try { await navigator.clipboard.writeText(programDayToText(day)); } catch { /* no-op */ }
+
+        showToast(`«${day.name}» copiado — pégalo en un programa o en otro día.`, 'success');
+    };
+
         // Delegated expand-header listener (avoids CSP script-src-attr blocking inline onclick)
         const calScroll = document.getElementById('infinite-calendar-scroll');
         if (calScroll && !calScroll.dataset.expandListenerAttached) {
             calScroll.dataset.expandListenerAttached = '1';
             calScroll.addEventListener('click', (e) => {
+                // Checked first: the copy button lives inside the header, and
+                // without this it would also toggle the card open/closed.
+                const copyBtn = e.target.closest('.cal-copy-day');
+                if (copyBtn) {
+                    e.stopPropagation();
+                    copyCalendarDay(copyBtn.dataset.copyDate, copyBtn.dataset.copyBlock);
+                    return;
+                }
                 const header = e.target.closest('.workout-card-header');
                 if (header) window.toggleWorkoutExpand(header);
             });
@@ -9110,8 +9239,17 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // Sync every copy/paste cell to reflect whether clipboard has data
+    // The `storage` event fires in every OTHER same-origin window when one of them
+    // writes. That is what makes the clipboard feel shared: copy a day in the
+    // client-calendar window and the program-builder window's cells flip to
+    // "Pegar" on the spot, with the chip appearing, no refresh needed.
+    window.addEventListener('storage', (e) => {
+        if (e.key !== DAY_CLIP_KEY) return;
+        syncCopyPasteButtons();
+    });
+
     const syncCopyPasteButtons = () => {
-        const hasCopy = !!copiedProgramDayData;
+        const hasCopy = !!copiedDay();
         document.querySelectorAll('.action-copy, .action-paste').forEach(el => {
             const dayAttr = el.dataset.day;
             if (hasCopy) {
@@ -9134,8 +9272,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // paste it into as many days as they want and clear it when done.
     const renderProgramClipboardChip = () => {
         let chip = document.getElementById('program-clipboard-chip');
-        if (!copiedProgramDayData) { chip?.remove(); return; }
-        const label = copiedProgramDayData.name || 'Día';
+        const _clip = copiedDay();
+        if (!_clip) { chip?.remove(); return; }
+        const label = _clip.name || 'Día';
         if (!chip) {
             chip = document.createElement('div');
             chip.id = 'program-clipboard-chip';
@@ -9155,9 +9294,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Clear the copy/paste clipboard and revert every cell back to "Copiar"
     const clearProgramClipboard = () => {
-        if (!copiedProgramDayData) return;
-        copiedProgramDayData = null;
-        copiedProgramDaySource = null;
+        if (!copiedDay()) return;
+        DayClipboard.clear();
         syncCopyPasteButtons();
     };
 
@@ -12414,17 +12552,17 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (action === 'paste') {
             // PASTE — a program day copied from the builder takes precedence; then
             // the calendar's own multi-day / single-day clipboards.
-            if (copiedProgramDayData) {
+            if (copiedDay()) {
                 if (!currentClientViewId) { showToast('Abre el calendario de un cliente para pegar aquí.', 'info'); return; }
-                const dayData = copiedProgramDayData;
+                const dayData = copiedDay();
                 // Confirm before overwriting an existing routine on that date
                 const existingW = window._calendarWorkouts?.[dateStr];
                 if (existingW && (existingW.exercises?.length > 0 || existingW.isRest)) {
                     const ok = await showConfirm(`Este día ya tiene contenido. ¿Reemplazarlo con "${dayData.name || 'la rutina copiada'}"?`, { confirmLabel: 'Reemplazar', cancelLabel: 'Cancelar', danger: true });
                     if (!ok) return;
                 }
-                const srcW = copiedProgramDaySource?.weekIdx ?? 0;
-                const srcD = copiedProgramDaySource?.dayNum ?? 1;
+                const srcW = copiedDaySource()?.weekIdx ?? 0;
+                const srcD = copiedDaySource()?.dayNum ?? 1;
                 await snapshotDayForUndo(dateStr, { reset: true });
                 const ok = await pushSingleDay(dayData, currentClientViewId, dateStr, srcW, srcD);
                 if (!ok) { showToast('No se pudo pegar la rutina.', 'error'); return; }
@@ -14385,8 +14523,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast('Este día no tiene contenido para copiar.', 'info');
                 return;
             }
-            copiedProgramDayData = JSON.parse(JSON.stringify(dayData)); // deep clone
-            copiedProgramDaySource = { weekIdx: weekIndex, dayNum: parseInt(dayNum) };
+            DayClipboard.set(JSON.parse(JSON.stringify(dayData)),      // deep clone
+                             { weekIdx: weekIndex, dayNum: parseInt(dayNum) });
             // One clipboard at a time: copying a program day supersedes any copied
             // calendar workout, so the calendar's "Pegar" pastes THIS program day.
             copiedWorkoutData = null; copiedMultiDayData = null;
@@ -14407,7 +14545,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Dismiss the persistent clipboard (multi-paste) chip
         if (target.id === 'clear-program-clipboard') { clearProgramClipboard(); return; }
         if (target.classList.contains('action-paste')) {
-            if (!copiedProgramDayData) return; // shouldn't happen — button only appears after copy
+            if (!copiedDay()) return; // shouldn't happen — button only appears after copy
             const prog = programsCache.find(p => (p._id == currentProgramId) || (p.id == currentProgramId));
             if (!prog) return;
             const weekBlocks = Array.from(document.querySelectorAll('.week-block'));
@@ -14422,7 +14560,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const pasteSnap = snapshotDayToHistory(prog, weekIndex, dayNum);
             // Paste the copied day but preserve any existing nutrition
             prog.weeks[weekIndex].days[String(dayNum)] = {
-                ...JSON.parse(JSON.stringify(copiedProgramDayData)),
+                ...JSON.parse(JSON.stringify(copiedDay())),
                 nutrition: existing.nutrition // keep existing nutrition if any
             };
             try {
@@ -14710,10 +14848,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const root  = document.getElementById('clock-module-root');
         const inner = document.querySelector('.clock-inner-container');
         if (!root || !inner) return;
-        // Reserve ~120px for the controls below the clock face
+        // Reserve room for whatever sits below the clock face: the controls alone
+        // (~120px), or the controls plus the interval panel, which is tall enough
+        // that leaving the dial at full size pushed the presets off-screen.
+        const panelOpen = document.getElementById('interval-panel')?.style.display === 'block';
+        root.classList.toggle('has-panel', !!panelOpen);
+        const reserved = panelOpen ? 430 : 120;
         const availW = root.offsetWidth;
-        const availH = root.offsetHeight - 120;
-        const scale  = Math.min(availW / 800, availH / 800, 0.75);
+        const availH = root.offsetHeight - reserved;
+        const scale  = Math.min(availW / 800, availH / 800, panelOpen ? 0.42 : 0.75);
         // transform: scale() doesn't affect layout — compensate with negative margins
         const deadPx = Math.round(800 * (1 - scale) / 2);
         inner.style.transform    = `scale(${scale})`;
@@ -14725,7 +14868,13 @@ document.addEventListener('DOMContentLoaded', () => {
         clockCanvas = document.getElementById('clockCanvas');
         if (!clockCanvas) return;
         clockCtx = clockCanvas.getContext('2d');
-        clockMode = 'CLOCK'; stopwatchTime = 0; timerTime = 0; isClockRunning = false;
+        // Adopt whatever the shared timer is already doing instead of resetting it.
+        // This line used to zero everything on every open, so a rest timer started
+        // in the program view died the moment the client came here to look at it.
+        const _t0 = window.FbsTimer;
+        clockMode = _t0 ? (_t0.mode() === 'timer' ? 'TIMER' : (_t0.elapsed() > 0 || _t0.isRunning() ? 'STOPWATCH' : 'CLOCK')) : 'CLOCK';
+        if (_t0) { stopwatchTime = _t0.elapsed(); timerTime = _t0.remaining(); isClockRunning = _t0.isRunning(); }
+        else { stopwatchTime = 0; timerTime = 0; isClockRunning = false; }
         if (stopwatchInterval) clearInterval(stopwatchInterval);
         if (timerInterval)     clearInterval(timerInterval);
         if (clockIntervalId)   cancelAnimationFrame(clockIntervalId);
@@ -14736,14 +14885,214 @@ document.addEventListener('DOMContentLoaded', () => {
         window.removeEventListener('resize', fitClockToContainer);
         window.addEventListener('resize', fitClockToContainer);
         window.clockDrawLoop();
+        window.initIntervalPanel();
     };
-    window.clockSetMode = function(mode) { clockMode = mode; const modeLabel = document.getElementById('modeLabel'); const timerInputArea = document.getElementById('timerInputArea'); const actionBtn = document.getElementById('actionBtn'); const timeDisplay = document.getElementById('timeDisplay'); const modeLabels = { CLOCK: 'Reloj', STOPWATCH: 'Cronómetro', TIMER: 'Cuenta Regresiva' }; if(modeLabel) modeLabel.innerText = modeLabels[mode] || mode; window.clockResetLogic(); if (mode === 'TIMER') { if(timerInputArea) timerInputArea.style.display = 'block'; if(timeDisplay) timeDisplay.innerText = "00:00"; } else { if(timerInputArea) timerInputArea.style.display = 'none'; } if(actionBtn) actionBtn.innerText = (mode === 'CLOCK') ? (clockIs24hr ? '→ 12H' : '→ 24H') : 'Iniciar'; };
+    window.clockSetMode = function(mode) {
+        clockMode = mode;
+        const modeLabel = document.getElementById('modeLabel');
+        const timerInputArea = document.getElementById('timerInputArea');
+        const actionBtn = document.getElementById('actionBtn');
+        const timeDisplay = document.getElementById('timeDisplay');
+        const modeLabels = { CLOCK: 'Reloj', STOPWATCH: 'Cronómetro', TIMER: 'Cuenta Regresiva', INTERVAL: 'Intervalos' };
+        if (modeLabel) modeLabel.innerText = modeLabels[mode] || mode;
+        // Switching to the wall clock is a VIEW change, not a command: it used to
+        // call reset(), so glancing at the time threw away a running rest timer.
+        // Only an actual timer-mode switch resets, and only when it changes mode.
+        const t = window.FbsTimer;
+        if (t && mode !== 'CLOCK') {
+            const want = mode === 'TIMER' ? 'timer' : mode === 'INTERVAL' ? 'interval' : 'stopwatch';
+            if (t.mode() !== want) t.setMode(want);
+        }
+        const ivPanel = document.getElementById('interval-panel');
+        if (ivPanel) ivPanel.style.display = (mode === 'INTERVAL') ? 'block' : 'none';
+        if (mode === 'INTERVAL') renderIntervalPanel();
+        fitClockToContainer();   // the panel changes how much room the dial may take
+        if (mode === 'TIMER') {
+            if (timerInputArea) timerInputArea.style.display = 'block';
+            if (timeDisplay && t && t.elapsed() === 0) timeDisplay.innerText = '00:00';
+        } else if (timerInputArea) {
+            timerInputArea.style.display = 'none';
+        }
+        if (actionBtn) actionBtn.innerText = (mode === 'CLOCK')
+            ? (clockIs24hr ? '→ 12H' : '→ 24H')
+            : (t && t.isRunning() ? 'Parar' : 'Iniciar');
+        _syncClockFromTimer();
+    };
+
+    // One subscriber keeps this section's locals derived from the shared timer, so
+    // clockDrawLoop/clockUpdateDisplay below carry on reading the same variables
+    // they always did and did not need to change.
+    function _syncClockFromTimer() {
+        const t = window.FbsTimer; if (!t) return;
+        stopwatchTime  = t.elapsed();
+        // In interval mode the readout and the dial both follow the PHASE, not
+        // the whole session — that is the number a client is counting down.
+        timerTime      = (clockMode === 'INTERVAL') ? t.value() : t.remaining();
+        isClockRunning = t.isRunning();
+        const actionBtn = document.getElementById('actionBtn');
+        if (actionBtn && clockMode !== 'CLOCK') actionBtn.innerText = isClockRunning ? 'Parar' : 'Iniciar';
+        if (clockMode !== 'CLOCK' && document.getElementById('timeDisplay')) {
+            window.clockUpdateDisplay(t.value());
+        }
+    }
+    window.FbsTimer?.subscribe(_syncClockFromTimer);
+
+    // ── Interval panel: steppers, summary, presets, disclaimer ──────────────
+    let _ivPresets = [];
+    const _ivFmt = (sec) => {
+        const m = Math.floor(sec / 60), x = sec % 60;
+        return `${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}`;
+    };
+
+    function renderIntervalPanel() {
+        const t = window.FbsTimer; if (!t) return;
+        const c = t.getConfig();
+        const put = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+        put('iv-totalSec',      c.totalSec === 0 ? 'Sin límite' : _ivFmt(c.totalSec));
+        put('iv-activeSec',     _ivFmt(c.activeSec));
+        put('iv-activeRestSec', _ivFmt(c.activeRestSec));
+        put('iv-fullRestSec',   _ivFmt(c.fullRestSec));
+        put('iv-exercises',     String(c.exercises));
+
+        const roundSec = t.roundDurSec();
+        const rounds = c.totalSec > 0 && roundSec > 0 ? Math.floor(c.totalSec / roundSec) : null;
+        put('iv-summary',
+            `Una ronda dura ${_ivFmt(roundSec)} · ${c.exercises} ejercicio${c.exercises === 1 ? '' : 's'}` +
+            (rounds !== null ? ` · ~${rounds} ronda${rounds === 1 ? '' : 's'} en ${_ivFmt(c.totalSec)}` : ' · sin límite de tiempo'));
+    }
+
+    function _ivStep(field, delta) {
+        const t = window.FbsTimer; if (!t) return;
+        const c = t.getConfig();
+        if (field === 'exercises') {
+            c.exercises = Math.min(30, Math.max(1, c.exercises + delta));
+        } else if (field === 'totalSec') {
+            // Below one minute the cap becomes "no limit" rather than nonsense.
+            const next = c.totalSec + delta;
+            c.totalSec = next < 60 ? 0 : Math.min(10800, next);
+        } else {
+            const floorFor = (field === 'activeSec') ? 5 : 0;
+            c[field] = Math.min(3600, Math.max(floorFor, c[field] + delta));
+        }
+        t.setConfig(c);
+        renderIntervalPanel();
+    }
+
+    function showIntervalDisclaimer() {
+        const t = window.FbsTimer; if (!t) return;
+        const c = t.getConfig();
+        const planEl = document.getElementById('iv-disclaimer-plan');
+        if (planEl) {
+            planEl.textContent =
+                `${_ivFmt(c.activeSec)} de trabajo · ${_ivFmt(c.activeRestSec)} entre ejercicios · ` +
+                `${_ivFmt(c.fullRestSec)} entre rondas · ` +
+                (c.totalSec > 0 ? `${_ivFmt(c.totalSec)} en total` : 'sin límite');
+        }
+        document.getElementById('iv-disclaimer')?.classList.add('on');
+    }
+    function hideIntervalDisclaimer() { document.getElementById('iv-disclaimer')?.classList.remove('on'); }
+
+    // ── Presets, stored on the user so they reach the phone too ─────────────
+    async function loadIntervalPresets() {
+        try {
+            const me = await apiGetJSON('/api/me');
+            _ivPresets = Array.isArray(me?.intervalPresets) ? me.intervalPresets : [];
+        } catch { _ivPresets = []; }
+        const sel = document.getElementById('iv-preset-select');
+        if (!sel) return;
+        sel.innerHTML = '<option value="">— Mis rutinas —</option>' +
+            _ivPresets.map((p, i) => `<option value="${i}">${(p.name || 'Sin nombre').replace(/[<>&]/g, '')}</option>`).join('');
+    }
+
+    async function saveIntervalPresets() {
+        const res = await apiFetch('/api/me', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ intervalPresets: _ivPresets }),
+        });
+        if (!res.ok) throw new Error('save failed');
+    }
+
+    window.initIntervalPanel = function () {
+        document.querySelectorAll('#interval-panel .iv-btn').forEach(btn => {
+            btn.addEventListener('click', () => _ivStep(btn.dataset.field, Number(btn.dataset.delta)));
+        });
+        document.getElementById('iv-go')?.addEventListener('click', () => {
+            hideIntervalDisclaimer();
+            window.FbsTimer?.startInterval();
+            _syncClockFromTimer();
+        });
+        document.getElementById('iv-cancel')?.addEventListener('click', hideIntervalDisclaimer);
+
+        // Picking a preset loads it into the steppers; it does NOT start anything.
+        document.getElementById('iv-preset-select')?.addEventListener('change', (e) => {
+            const p = _ivPresets[Number(e.target.value)];
+            if (!p) return;
+            window.FbsTimer?.setConfig(p);
+            const nameEl = document.getElementById('iv-preset-name');
+            if (nameEl) nameEl.value = p.name || '';
+            renderIntervalPanel();
+        });
+
+        // Save creates a new preset, or OVERWRITES the one with the same name —
+        // "editable" means a client can tune a routine and re-save it, not
+        // accumulate six near-identical copies.
+        document.getElementById('iv-save')?.addEventListener('click', async () => {
+            const nameEl = document.getElementById('iv-preset-name');
+            const name = (nameEl?.value || '').trim();
+            if (!name) { showToast('Ponle un nombre a la rutina.', 'error'); return; }
+            const cfg = { ...window.FbsTimer.getConfig(), name };
+            const at = _ivPresets.findIndex(p => (p.name || '').toLowerCase() === name.toLowerCase());
+            if (at >= 0) _ivPresets[at] = cfg; else _ivPresets.push(cfg);
+            try {
+                await saveIntervalPresets();
+                await loadIntervalPresets();
+                showToast(at >= 0 ? `«${name}» actualizada.` : `«${name}» guardada.`, 'success');
+            } catch { showToast('No se pudo guardar la rutina.', 'error'); }
+        });
+
+        document.getElementById('iv-delete')?.addEventListener('click', async () => {
+            const sel = document.getElementById('iv-preset-select');
+            const i = Number(sel?.value);
+            const p = _ivPresets[i];
+            if (!p) { showToast('Escoge una rutina primero.', 'error'); return; }
+            if (!confirm(`¿Borrar la rutina «${p.name}»?`)) return;
+            _ivPresets.splice(i, 1);
+            try {
+                await saveIntervalPresets();
+                await loadIntervalPresets();
+                showToast('Rutina borrada.', 'success');
+            } catch { showToast('No se pudo borrar.', 'error'); }
+        });
+
+        loadIntervalPresets();
+        renderIntervalPanel();
+    };
     window.clockHandleAction = function() { if (clockMode === 'CLOCK') { clockIs24hr = !clockIs24hr; const actionBtn = document.getElementById('actionBtn'); if(actionBtn) actionBtn.innerText = clockIs24hr ? '→ 12H' : '→ 24H'; return; } if (isClockRunning) window.clockStopLogic(); else window.clockStartLogic(); };
-    window.clockStartLogic = function() { const actionBtn = document.getElementById('actionBtn'); const timerInput = document.getElementById('timerInput'); isClockRunning = true; if(actionBtn) actionBtn.innerText = "Parar"; if (clockMode === 'STOPWATCH') { const startTime = Date.now() - stopwatchTime; stopwatchInterval = setInterval(() => { stopwatchTime = Date.now() - startTime; window.clockUpdateDisplay(stopwatchTime); }, 100); } else if (clockMode === 'TIMER') { if (timerTime === 0) timerTime = parseInt(timerInput ? timerInput.value || 0 : 0) * 1000; const endTime = Date.now() + timerTime; timerInterval = setInterval(() => { timerTime = endTime - Date.now(); if (timerTime <= 0) { timerTime = 0; clearInterval(timerInterval); showToast("¡Se acabó el tiempo!", 'info'); window.clockResetLogic(); } window.clockUpdateDisplay(timerTime); }, 100); } };
-    window.clockStopLogic = function() { isClockRunning = false; const actionBtn = document.getElementById('actionBtn'); if(actionBtn) actionBtn.innerText = "Iniciar"; clearInterval(stopwatchInterval); clearInterval(timerInterval); };
-    window.clockResetLogic = function() { window.clockStopLogic(); stopwatchTime = 0; timerTime = 0; const timeDisplay = document.getElementById('timeDisplay'); if (clockMode !== 'CLOCK' && timeDisplay) timeDisplay.innerText = "00:00"; };
+    // The three commands below no longer own any counting — they drive FbsTimer,
+    // whose anchor-based clock survives this section being unmounted.
+    window.clockStartLogic = function() {
+        const t = window.FbsTimer; if (!t) return;
+        if (clockMode === 'INTERVAL') {
+            // The gate is the feature, not a nag: an interval workout is a
+            // commitment and the client asked to be told so before it starts.
+            showIntervalDisclaimer();
+            return;
+        }
+        if (clockMode === 'TIMER') {
+            const input = document.getElementById('timerInput');
+            const secs = parseInt(input && input.value, 10);
+            if (secs > 0) t.setTotal(secs * 1000);
+            t.start('timer');
+        } else {
+            t.start('stopwatch');
+        }
+        _syncClockFromTimer();
+    };
+    window.clockStopLogic = function() { window.FbsTimer?.pause(); _syncClockFromTimer(); };
+    window.clockResetLogic = function() { window.FbsTimer?.reset(); _syncClockFromTimer(); };
     window.clockUpdateDisplay = function(ms) { const timeDisplay = document.getElementById('timeDisplay'); if(!timeDisplay) return; const totalSeconds = Math.floor(ms / 1000); const m = Math.floor(totalSeconds / 60).toString().padStart(2, '0'); const s = (totalSeconds % 60).toString().padStart(2, '0'); timeDisplay.innerText = `${m}:${s}`; };
-    window.clockDrawLoop = function() { if(!document.getElementById('clockCanvas')) return; /* The dial only changes once a second, but this redrew an 800x800 canvas (gears + 60 markers + 60 numerals) on every animation frame — ~60x more work than the display needs, and a real source of heat on phones. */ const _key = clockMode + '|' + (clockMode === 'STOPWATCH' ? Math.floor(stopwatchTime / 1000) : clockMode === 'TIMER' ? Math.floor(timerTime / 1000) : new Date().getSeconds() + ':' + new Date().getMinutes() + ':' + clockIs24hr); if (window.__clockLastKey === _key) { clockIntervalId = requestAnimationFrame(window.clockDrawLoop); return; } window.__clockLastKey = _key; const centerX = 400; const centerY = 400; clockCtx.clearRect(0, 0, 800, 800); window.clockDrawGear(clockCtx, centerX, centerY, 12, 360, 320, 40, 'rgba(255,219,137,0.12)'); clockCtx.fillStyle = "rgba(255,219,137,0.5)"; clockCtx.font = "bold 24px Arial"; clockCtx.textAlign = "center"; for (let i = 0; i < 60; i += 5) { const angle = (i - 15) * (Math.PI * 2 / 60); const x = centerX + Math.cos(angle) * 385; const y = centerY + Math.sin(angle) * 385 + 10; clockCtx.fillText(i, x, y); } const now = new Date(); let activeSeconds = 0; if (clockMode === 'CLOCK') { activeSeconds = now.getSeconds(); const timeDisplay = document.getElementById('timeDisplay'); if(timeDisplay) { if(clockIs24hr) { timeDisplay.style.fontSize = ''; timeDisplay.innerHTML = now.toTimeString().split(' ')[0].substring(0, 5); } else { let h = now.getHours(); const m = now.getMinutes().toString().padStart(2,'0'); const ampm = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; timeDisplay.style.fontSize = ''; timeDisplay.innerHTML = `<span style="font-size:72px">${h}:${m}</span><span style="font-size:32px;vertical-align:middle;margin-left:8px;opacity:0.8">${ampm}</span>`; } } } else if (clockMode === 'STOPWATCH') { activeSeconds = Math.floor(stopwatchTime / 1000) % 60; } else if (clockMode === 'TIMER') { activeSeconds = Math.floor(timerTime / 1000) % 60; } for (let i = 0; i < 60; i++) { window.clockDrawMarker(clockCtx, centerX, centerY, i, i <= activeSeconds); } clockIntervalId = requestAnimationFrame(window.clockDrawLoop); };
+    window.clockDrawLoop = function() { if(!document.getElementById('clockCanvas')) return; /* The dial only changes once a second, but this redrew an 800x800 canvas (gears + 60 markers + 60 numerals) on every animation frame — ~60x more work than the display needs, and a real source of heat on phones. */ const _key = clockMode + '|' + (clockMode === 'STOPWATCH' ? Math.floor(stopwatchTime / 1000) : (clockMode === 'TIMER' || clockMode === 'INTERVAL') ? Math.floor(timerTime / 1000) : new Date().getSeconds() + ':' + new Date().getMinutes() + ':' + clockIs24hr); if (window.__clockLastKey === _key) { clockIntervalId = requestAnimationFrame(window.clockDrawLoop); return; } window.__clockLastKey = _key; const centerX = 400; const centerY = 400; clockCtx.clearRect(0, 0, 800, 800); window.clockDrawGear(clockCtx, centerX, centerY, 12, 360, 320, 40, 'rgba(255,219,137,0.12)'); clockCtx.fillStyle = "rgba(255,219,137,0.5)"; clockCtx.font = "bold 24px Arial"; clockCtx.textAlign = "center"; for (let i = 0; i < 60; i += 5) { const angle = (i - 15) * (Math.PI * 2 / 60); const x = centerX + Math.cos(angle) * 385; const y = centerY + Math.sin(angle) * 385 + 10; clockCtx.fillText(i, x, y); } const now = new Date(); let activeSeconds = 0; if (clockMode === 'CLOCK') { activeSeconds = now.getSeconds(); const timeDisplay = document.getElementById('timeDisplay'); if(timeDisplay) { if(clockIs24hr) { timeDisplay.style.fontSize = ''; timeDisplay.innerHTML = now.toTimeString().split(' ')[0].substring(0, 5); } else { let h = now.getHours(); const m = now.getMinutes().toString().padStart(2,'0'); const ampm = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; timeDisplay.style.fontSize = ''; timeDisplay.innerHTML = `<span style="font-size:72px">${h}:${m}</span><span style="font-size:32px;vertical-align:middle;margin-left:8px;opacity:0.8">${ampm}</span>`; } } } else if (clockMode === 'STOPWATCH') { activeSeconds = Math.floor(stopwatchTime / 1000) % 60; } else if (clockMode === 'TIMER' || clockMode === 'INTERVAL') { activeSeconds = Math.floor(timerTime / 1000) % 60; } for (let i = 0; i < 60; i++) { window.clockDrawMarker(clockCtx, centerX, centerY, i, i <= activeSeconds); } clockIntervalId = requestAnimationFrame(window.clockDrawLoop); };
     window.clockDrawGear = function(ctx, x, y, teeth, outerRadius, innerRadius, toothHeight, color) { ctx.save(); ctx.beginPath(); ctx.translate(x, y); ctx.fillStyle = color; ctx.strokeStyle = "rgba(0,0,0,0.3)"; ctx.lineWidth = 5; for (let i = 0; i < teeth; i++) { ctx.rotate(Math.PI / teeth); ctx.lineTo(innerRadius, 0); ctx.lineTo(outerRadius, toothHeight); ctx.rotate(Math.PI / teeth); ctx.lineTo(outerRadius, -toothHeight); ctx.lineTo(innerRadius, 0); } ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); };
     window.clockDrawMarker = function(ctx, centerX, centerY, index, isActive) { const angle = (index - 15) * (Math.PI * 2 / 60); ctx.beginPath(); ctx.strokeStyle = isActive ? "#FFDB89" : "rgba(255,219,137,0.15)"; ctx.lineWidth = 15; ctx.arc(centerX, centerY, 280, angle - 0.04, angle + 0.04); ctx.stroke(); };
 
@@ -19249,6 +19598,24 @@ document.addEventListener('DOMContentLoaded', () => {
         const session = loadSession();
         if (!session) return;
 
+        // Rest-timer presets in the header. The timer itself lives in rest-timer.js
+        // so that starting one does NOT navigate away from the routine — the old
+        // Cronómetro section replaced this whole view, which is what made it
+        // useless mid-workout.
+        document.querySelectorAll('.rest-preset').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const sec = Number(btn.dataset.sec) || 60;
+                window.FbsTimer?.start('timer', sec * 1000);
+            });
+        });
+        document.getElementById('rest-stopwatch-btn')?.addEventListener('click', () => {
+            // Free-running stopwatch: start fresh, or pause/resume if one is already going.
+            const t = window.FbsTimer;
+            if (!t) return;
+            if (t.mode() === 'stopwatch' && t.elapsed() > 0) t.toggle();
+            else { t.setMode('stopwatch'); t.start('stopwatch'); }
+        });
+
         // Set program name
         const progNameEl = document.getElementById('client-program-name');
         try {
@@ -19663,11 +20030,54 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Debounced auto-save for client results
         let _resultsSaveTimer = null;
+        let _dirtyEx = new Set();        // exercise indices edited since the last successful save
+        let _saveInFlight = false;
+
+        // Paint the per-card chip. `state` is one of: dirty | saving | saved | error.
+        const paintChip = (idx, state) => {
+            const chip = document.querySelector(`[data-save-chip="${idx}"]`);
+            if (!chip) return;
+            const styles = {
+                dirty:  ['<i class="fas fa-circle-arrow-up mr-1"></i>Guardar', 'bg-[#FFDB89]/15 text-[#FFDB89] border border-[#FFDB89]/35'],
+                saving: ['<i class="fas fa-spinner fa-spin mr-1"></i>Guardando', 'bg-[#FFDB89]/10 text-[#FFDB89]/60 border border-transparent'],
+                saved:  ['<i class="fas fa-check mr-1"></i>Guardado', 'bg-green-400/15 text-green-300 border border-green-400/30'],
+                error:  ['<i class="fas fa-rotate-right mr-1"></i>Reintentar', 'bg-red-400/15 text-red-300 border border-red-400/40'],
+            };
+            const [html, cls] = styles[state] || styles.saved;
+            chip.innerHTML = html;
+            chip.className = `ex-save-chip text-[10px] font-bold px-2 py-1 rounded-full transition ${cls}`;
+            // Only actionable when pressing it would actually do something.
+            chip.disabled = (state === 'saving' || state === 'saved');
+            if (state === 'saved') setTimeout(() => { if (chip.innerHTML === html) chip.classList.add('hidden'); }, 2000);
+        };
+        const markDirty = (idx) => {
+            if (!isNaN(idx)) { _dirtyEx.add(idx); paintChip(idx, 'dirty'); }
+        };
+
         const scheduleResultsSave = () => {
             clearTimeout(_resultsSaveTimer);
             const indicator = document.getElementById('client-results-indicator');
             if (indicator) { indicator.textContent = ''; indicator.className = 'text-xs text-[#FFDB89]/30'; }
-            _resultsSaveTimer = setTimeout(async () => {
+            _resultsSaveTimer = setTimeout(() => { runResultsSave(); }, 800);
+        };
+
+        // Save NOW, cancelling any pending debounce. Used on blur, on closing the
+        // day, and when the page is being hidden — the 800ms debounce used to be
+        // the only path, so typing a set and closing within that window lost it.
+        const flushResultsSave = (opts) => {
+            clearTimeout(_resultsSaveTimer);
+            if (!_dirtyEx.size && !(opts && opts.force)) return Promise.resolve(true);
+            return runResultsSave(opts);
+        };
+
+        const runResultsSave = async (opts) => {
+            const keepalive = !!(opts && opts.keepalive);
+            if (_saveInFlight && !keepalive) { scheduleResultsSave(); return false; }
+            _saveInFlight = true;
+            const pending = new Set(_dirtyEx);
+            pending.forEach(i => paintChip(i, 'saving'));
+            {
+                const indicator = document.getElementById('client-results-indicator');
                 if (indicator) { indicator.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Guardando...'; indicator.className = 'text-xs text-[#FFDB89]/50'; }
                 try {
                     const session = loadSession();
@@ -19677,19 +20087,28 @@ document.addEventListener('DOMContentLoaded', () => {
                         // Results belong to the block the client is actually doing.
                         body: JSON.stringify(activeBlock === 'alternative'
                             ? { alternative: { exercises: clientExercises } }
-                            : { exercises: clientExercises })
+                            : { exercises: clientExercises }),
+                        // Lets the request finish even if the page is being hidden or
+                        // unloaded — that is the whole point of the pagehide flush.
+                        keepalive,
                     });
                     if (res.ok) {
                         workout.exercises = clientExercises.map(e => ({ ...e }));
+                        pending.forEach(i => { _dirtyEx.delete(i); paintChip(i, 'saved'); });
                         if (indicator) { indicator.innerHTML = '<i class="fas fa-check mr-1"></i>Guardado'; indicator.className = 'text-xs text-green-400/60'; }
                         setTimeout(() => { if (indicator) indicator.textContent = ''; }, 2000);
                     } else {
+                        pending.forEach(i => paintChip(i, 'error'));
                         if (indicator) { indicator.innerHTML = '<i class="fas fa-exclamation mr-1"></i>Error al guardar'; indicator.className = 'text-xs text-red-400/60'; }
                     }
                 } catch(e) {
+                    pending.forEach(i => paintChip(i, 'error'));
                     if (indicator) { indicator.innerHTML = '<i class="fas fa-wifi mr-1"></i>Sin conexión'; indicator.className = 'text-xs text-red-400/60'; }
+                } finally {
+                    _saveInFlight = false;
                 }
-            }, 800);
+            }
+            return !_dirtyEx.size;
         };
 
         // Shared by the per-exercise RPE control and the day-level RPE footer below.
@@ -19734,7 +20153,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="px-4 pb-3 border-t ${isDone ? 'border-green-500/10' : 'border-[#FFDB89]/10'} pt-2.5 transition-colors duration-300" data-ex-divider="${i}">
                     <!-- Exercise history chip — populated after modal renders -->
                     <div class="ex-history-chip mb-2 hidden" data-history-index="${i}"></div>
-                    <p class="text-[10px] font-bold text-[#FFDB89]/40 uppercase tracking-wider mb-1.5">Mis resultados</p>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <p class="text-[10px] font-bold text-[#FFDB89]/40 uppercase tracking-wider">Mis resultados</p>
+                        <!-- Per-card save state. Passive while saved; a real button the
+                             moment there is anything unsaved, so the client always has a
+                             way to force it and can see the state WHERE THEY ARE TYPING
+                             instead of in a header that has scrolled off-screen. -->
+                        <button type="button" class="ex-save-chip hidden text-[10px] font-bold px-2 py-1 rounded-full transition"
+                                data-save-chip="${i}"></button>
+                    </div>
                     <textarea data-ex-index="${i}" rows="2"
                         class="client-result-input w-full bg-[#0D0D0D] border border-[#FFDB89]/10 focus:border-[#FFDB89]/30 rounded-lg px-3 py-2 text-sm text-[#FFDB89]/80 placeholder-[#FFDB89]/20 outline-none resize-none transition"
                         placeholder="Sets, reps, peso... ej: 3×12 @ 60kg" autocorrect="off" autocapitalize="none" spellcheck="false">${safeResults}</textarea>
@@ -19968,10 +20395,41 @@ document.addEventListener('DOMContentLoaded', () => {
                 const idx = parseInt(textarea.dataset.exIndex);
                 if (!isNaN(idx) && clientExercises[idx]) {
                     clientExercises[idx].results = textarea.value;
+                    const chip = document.querySelector(`[data-save-chip="${idx}"]`);
+                    if (chip) chip.classList.remove('hidden');
+                    markDirty(idx);
                     scheduleResultsSave();
                 }
             });
+            // Leaving the field commits immediately. Waiting out the 800ms debounce
+            // was the only path before, so moving to the next exercise and closing
+            // the day inside that window threw the set away.
+            textarea.addEventListener('blur', () => { flushResultsSave(); });
         });
+
+        // The chip is a real button whenever there is something unsaved or a save
+        // failed — the client always has a way to force it, and to retry offline.
+        document.querySelectorAll('.ex-save-chip').forEach(chip => {
+            chip.addEventListener('click', (e) => {
+                e.stopPropagation();
+                flushResultsSave({ force: true });
+            });
+        });
+
+        // Last line of defence: the tab being hidden, the phone locking, or the
+        // browser being closed mid-workout. `keepalive` lets the PATCH outlive the
+        // page. visibilitychange is the reliable one on iOS — pagehide/unload are
+        // not guaranteed to fire there.
+        const _flushOnHide = () => { if (document.hidden) flushResultsSave({ keepalive: true }); };
+        document.addEventListener('visibilitychange', _flushOnHide);
+        window.addEventListener('pagehide', () => flushResultsSave({ keepalive: true }));
+        // Detach when the day view is replaced, so stale listeners do not pile up
+        // and PATCH a workout the client is no longer looking at.
+        window.__fbsDetachResultsFlush?.();
+        window.__fbsDetachResultsFlush = () => {
+            document.removeEventListener('visibilitychange', _flushOnHide);
+            flushResultsSave();
+        };
 
         // ── Per-exercise RPE buttons ─────────────────────────────────────────
         // Saved through the same debounced PATCH as results (both live on the
@@ -19992,6 +20450,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
                 const lbl = document.querySelector(`[data-rpe-label="${idx}"]`);
                 if (lbl) lbl.textContent = next ? `${next}/10 · ${rpeLabels[next]}` : '';
+                const chip = document.querySelector(`[data-save-chip="${idx}"]`);
+                if (chip) chip.classList.remove('hidden');
+                markDirty(idx);
                 scheduleResultsSave();
             });
         });
@@ -20102,6 +20563,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 updateProgressBadge();
 
                 // Auto-save exercise completion state
+                const chip = document.querySelector(`[data-save-chip="${idx}"]`);
+                if (chip) chip.classList.remove('hidden');
+                markDirty(idx);
                 scheduleResultsSave();
 
                 // Auto-complete workout when all exercises are done

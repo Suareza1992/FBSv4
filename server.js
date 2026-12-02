@@ -570,6 +570,25 @@ const UserSchema = new mongoose.Schema({
         goalCarbs:    { type: Number, default: 0 },
         goalFat:      { type: Number, default: 0 },
     },
+    // Saved interval ("do or die") workout presets. Stored on the USER rather than
+    // in device storage so a client's setups follow them between the web app and
+    // the phone, and survive a reinstall — the point of a preset is not having to
+    // rebuild the workout every session.
+    //
+    // `_id: false` because these are value objects, not documents: the client
+    // replaces the whole array on save and never references one by id.
+    intervalPresets: {
+        type: [{
+            _id:           false,
+            name:          { type: String, default: '' },
+            totalSec:      { type: Number, default: 1800 },  // overall cap; 0 = no limit
+            activeSec:     { type: Number, default: 30 },    // work
+            activeRestSec: { type: Number, default: 15 },    // between exercises
+            fullRestSec:   { type: Number, default: 60 },    // between rounds
+            exercises:     { type: Number, default: 4 },     // work bouts per round
+        }],
+        default: [],
+    },
     waterGoal: { type: Number, default: 64 }, // oz per day
     paymentHandles: {
         // Personal / current ATH Móvil — the name or handle a client searches for.
@@ -1978,6 +1997,28 @@ app.put('/api/me', authenticateToken, async (req, res) => {
             if (mg.goalCarbs   !== undefined) updates['macroSettings.goalCarbs']   = Number(mg.goalCarbs);
             if (mg.goalFat     !== undefined) updates['macroSettings.goalFat']     = Number(mg.goalFat);
         }
+        // Interval presets. This is user-supplied data that gets stored and served
+        // back, so it is rebuilt field by field rather than trusted: a bounded
+        // number of presets, a bounded name, and every duration coerced to a
+        // number, clamped, and snapped to the 5-second grid the UI offers. A
+        // client cannot smuggle extra keys or a 10MB name into their own document.
+        if (Array.isArray(req.body.intervalPresets)) {
+            const snap5 = (v, lo, hi, dflt) => {
+                const n = Number(v);
+                if (!isFinite(n)) return dflt;
+                return Math.min(hi, Math.max(lo, Math.round(n / 5) * 5));
+            };
+            updates.intervalPresets = req.body.intervalPresets.slice(0, 20).map((p) => ({
+                name:          String(p && p.name || '').slice(0, 40),
+                // 0 means "no cap"; otherwise at least a minute, at most three hours.
+                totalSec:      Number(p && p.totalSec) === 0 ? 0 : snap5(p && p.totalSec, 60, 10800, 1800),
+                activeSec:     snap5(p && p.activeSec,      5, 3600, 30),
+                activeRestSec: snap5(p && p.activeRestSec,  0, 3600, 15),
+                fullRestSec:   snap5(p && p.fullRestSec,    0, 3600, 60),
+                exercises:     Math.min(30, Math.max(1, Math.round(Number(p && p.exercises) || 4))),
+            }));
+        }
+
         // Trainer payment collection handles (ATH Móvil, Venmo, PayPal)
         if (req.body.paymentHandles && req.user.role === 'trainer') {
             const ph = req.body.paymentHandles;
@@ -8896,10 +8937,11 @@ app.get('/api/blog', async (req, res) => {
     } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
-// GET /api/blog/all — admin only: all posts including drafts
-app.get('/api/blog/all', authenticateToken, async (req, res) => {
-    if (req.user.role !== 'trainer' && req.user.role !== 'admin')
-        return res.status(403).json({ message: 'Acceso restringido.' });
+// GET /api/blog/all — SUPERADMIN only: all posts including drafts.
+// The blog is the brand's own voice, so authoring is not a trainer capability:
+// every write route below is gated on isSuperadmin (read from the DB by
+// requireSuperadmin, so a stale JWT claim cannot grant it).
+app.get('/api/blog/all', authenticateToken, requireSuperadmin, async (req, res) => {
     try {
         const posts = await BlogPost.find().sort({ createdAt: -1 });
         res.json(posts);
@@ -8915,14 +8957,12 @@ app.get('/api/blog/:slug', async (req, res) => {
     } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
-// POST /api/blog/cover — admin only: upload a post cover image.
+// POST /api/blog/cover — SUPERADMIN only: upload a post cover image.
 // Mirrors the profile-picture route (same Cloudinary helper and multer instance),
 // but stores a wide 16:9 crop suited to a card header. Returns the URL for the
 // caller to save on the post — kept separate from create/update so a cover can be
 // swapped without re-submitting the whole post.
-app.post('/api/blog/cover', authenticateToken, coverUpload.single('photo'), async (req, res) => {
-    if (req.user.role !== 'trainer' && req.user.role !== 'admin')
-        return res.status(403).json({ message: 'Acceso restringido.' });
+app.post('/api/blog/cover', authenticateToken, requireSuperadmin, coverUpload.single('photo'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ message: 'No se recibió ninguna imagen.' });
         const result = await uploadToCloudinary(req.file.buffer, {
@@ -8948,10 +8988,8 @@ app.post('/api/blog/cover', authenticateToken, coverUpload.single('photo'), asyn
     }
 });
 
-// POST /api/blog — admin only: create post
-app.post('/api/blog', authenticateToken, async (req, res) => {
-    if (req.user.role !== 'trainer' && req.user.role !== 'admin')
-        return res.status(403).json({ message: 'Acceso restringido.' });
+// POST /api/blog — SUPERADMIN only: create post
+app.post('/api/blog', authenticateToken, requireSuperadmin, async (req, res) => {
     try {
         const { title, category, excerpt, content, published, coverImage, coverPos, coverZoom, publishedAt } = req.body;
         const slug = title.toLowerCase()
@@ -8974,10 +9012,8 @@ app.post('/api/blog', authenticateToken, async (req, res) => {
     } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
-// PATCH /api/blog/:id — admin only: update post
-app.patch('/api/blog/:id', authenticateToken, async (req, res) => {
-    if (req.user.role !== 'trainer' && req.user.role !== 'admin')
-        return res.status(403).json({ message: 'Acceso restringido.' });
+// PATCH /api/blog/:id — SUPERADMIN only: update post
+app.patch('/api/blog/:id', authenticateToken, requireSuperadmin, async (req, res) => {
     try {
         const { title, category, excerpt, content, published, coverImage, coverPos, coverZoom, publishedAt } = req.body;
         const existing = await BlogPost.findById(req.params.id);
@@ -9013,10 +9049,8 @@ app.patch('/api/blog/:id', authenticateToken, async (req, res) => {
     } catch (e) { res.status(500).json({ message: e.message }); }
 });
 
-// DELETE /api/blog/:id — admin only
-app.delete('/api/blog/:id', authenticateToken, async (req, res) => {
-    if (req.user.role !== 'trainer' && req.user.role !== 'admin')
-        return res.status(403).json({ message: 'Acceso restringido.' });
+// DELETE /api/blog/:id — SUPERADMIN only
+app.delete('/api/blog/:id', authenticateToken, requireSuperadmin, async (req, res) => {
     try {
         await BlogPost.findByIdAndDelete(req.params.id);
         res.json({ message: 'Post eliminado.' });

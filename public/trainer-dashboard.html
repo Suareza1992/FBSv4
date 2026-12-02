@@ -80,7 +80,10 @@
             <span class="font-medium whitespace-nowrap overflow-hidden nav-text group-[.w-20]:hidden">Ajustes</span>
           </a>
 
-          <a href="#/blog" class="nav-link-item flex items-center gap-4 p-3 rounded-xl text-[#FFDB89] dark:text-[#FFDB89] transition-all group/item">
+          <!-- Superadmin only — revealed by app.js when the session carries isSuperadmin.
+               The blog is the brand's voice, not a per-trainer feature, so authoring is
+               gated server-side too (every write route runs requireSuperadmin). -->
+          <a id="nav-blog" href="#/blog" class="nav-link-item hidden items-center gap-4 p-3 rounded-xl text-[#FFDB89] dark:text-[#FFDB89] transition-all group/item">
             <i class="fas fa-newspaper w-6 text-center text-lg transition-colors"></i>
             <span class="font-medium whitespace-nowrap overflow-hidden nav-text group-[.w-20]:hidden">Blog</span>
           </a>

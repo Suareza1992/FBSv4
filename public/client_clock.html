@@ -11,8 +11,16 @@
         align-items: center;
         border-radius: 1rem;
         position: relative;
-        overflow: hidden;
+        /* Was `overflow: hidden`, which clipped the interval panel's lower half
+           (the 5th stepper, the summary and the presets) on short screens. The
+           clock face still needs its horizontal overflow hidden because it is
+           scaled with negative margins. */
+        overflow-x: hidden;
+        overflow-y: auto;
+        /* Centred normally; top-aligned once the interval panel needs the room. */
+        justify-content: center;
     }
+    #clock-module-root.has-panel { justify-content: flex-start; padding-top: 6px; }
 
     /* Clock face — gets scaled via JS to fit any screen */
     .clock-inner-container {
@@ -120,6 +128,46 @@
     }
 
     #timerInput::placeholder { color: rgba(255,219,137,0.3); }
+
+    /* ── Intervalos ─────────────────────────────────────────────────────── */
+    #interval-panel { width: 100%; max-width: 560px; padding: 0 16px 14px; box-sizing: border-box;
+                      max-height: 46vh; overflow-y: auto; }
+    .iv-grid { display: flex; flex-direction: column; gap: 6px; }
+    .iv-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+              background: rgba(255,219,137,0.05); border: 1px solid rgba(255,219,137,0.15);
+              border-radius: 10px; padding: 7px 10px; }
+    .iv-label { font-family: Arial, sans-serif; font-size: 12px; font-weight: bold;
+                text-transform: uppercase; letter-spacing: 1px; color: rgba(255,219,137,0.65); }
+    .iv-stepper { display: flex; align-items: center; gap: 8px; }
+    .iv-btn { background: rgba(255,219,137,0.12); color: #FFDB89; border: 1px solid rgba(255,219,137,0.3);
+              width: 30px; height: 30px; border-radius: 8px; font-size: 17px; font-weight: bold;
+              cursor: pointer; line-height: 1; }
+    .iv-btn:hover { background: rgba(255,219,137,0.22); }
+    .iv-value { font-family: 'Arial Black', sans-serif; font-size: 16px; min-width: 62px; text-align: center;
+                font-variant-numeric: tabular-nums; }
+    .iv-summary { font-family: Arial, sans-serif; font-size: 11px; color: rgba(255,219,137,0.5);
+                  text-align: center; margin: 9px 0 0; line-height: 1.5; }
+    .iv-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+    .iv-select, .iv-name { background: #0D0D0D; color: #FFDB89; border: 1px solid rgba(255,219,137,0.3);
+                           border-radius: 8px; padding: 8px; font-size: 13px; font-family: Arial, sans-serif; }
+    .iv-select { flex: 1 1 150px; }
+    .iv-name   { flex: 1 1 110px; min-width: 0; }
+    .iv-sm { padding: 8px 12px; font-size: 12px; }
+
+    /* ── "Do or die" gate ───────────────────────────────────────────────── */
+    #iv-disclaimer { position: fixed; inset: 0; z-index: 9500; display: none;
+                     align-items: center; justify-content: center; padding: 20px;
+                     background: rgba(0,0,0,0.82); backdrop-filter: blur(4px); }
+    #iv-disclaimer.on { display: flex; }
+    .iv-card { background: #0D0D0D; border: 2px solid #FFDB89; border-radius: 16px;
+               padding: 26px 22px; max-width: 380px; text-align: center;
+               box-shadow: 0 20px 60px rgba(0,0,0,0.8); }
+    .iv-card h3 { font-family: 'Arial Black', sans-serif; font-size: 25px; color: #FFDB89;
+                  margin: 0 0 10px; letter-spacing: 1px; }
+    .iv-card p { font-family: Arial, sans-serif; font-size: 14px; color: rgba(255,219,137,0.75);
+                 line-height: 1.6; margin: 0 0 8px; }
+    .iv-card .iv-plan { font-size: 12px; color: rgba(255,219,137,0.5); margin-bottom: 18px; }
+    .iv-card-actions { display: flex; gap: 8px; justify-content: center; }
 </style>
 
 <div id="clock-module-root">
@@ -142,6 +190,7 @@
             <button class="clock-btn" onclick="window.clockSetMode('CLOCK')">Reloj</button>
             <button class="clock-btn" onclick="window.clockSetMode('STOPWATCH')">Cronómetro</button>
             <button class="clock-btn" onclick="window.clockSetMode('TIMER')">Cuenta Regresiva</button>
+            <button class="clock-btn" onclick="window.clockSetMode('INTERVAL')">Intervalos</button>
         </div>
         <div class="clock-controls-row">
             <button class="clock-btn" id="actionBtn" onclick="window.clockHandleAction()">Iniciar</button>
@@ -149,4 +198,79 @@
         </div>
     </div>
 
+
+    <!-- ── Intervalos ("do or die") ─────────────────────────────────────────
+         Hidden unless the INTERVAL mode is selected. Every duration moves on the
+         5-second grid the brief asked for; the total cap moves in minutes because
+         nobody sets a 32-minute-35-second workout. -->
+    <div id="interval-panel" style="display:none">
+        <div class="iv-grid">
+            <div class="iv-row">
+                <span class="iv-label">Tiempo total</span>
+                <div class="iv-stepper">
+                    <button class="iv-btn" data-field="totalSec" data-delta="-60">−</button>
+                    <span class="iv-value" id="iv-totalSec">30:00</span>
+                    <button class="iv-btn" data-field="totalSec" data-delta="60">+</button>
+                </div>
+            </div>
+            <div class="iv-row">
+                <span class="iv-label">Trabajo</span>
+                <div class="iv-stepper">
+                    <button class="iv-btn" data-field="activeSec" data-delta="-5">−</button>
+                    <span class="iv-value" id="iv-activeSec">00:30</span>
+                    <button class="iv-btn" data-field="activeSec" data-delta="5">+</button>
+                </div>
+            </div>
+            <div class="iv-row">
+                <span class="iv-label">Descanso corto</span>
+                <div class="iv-stepper">
+                    <button class="iv-btn" data-field="activeRestSec" data-delta="-5">−</button>
+                    <span class="iv-value" id="iv-activeRestSec">00:15</span>
+                    <button class="iv-btn" data-field="activeRestSec" data-delta="5">+</button>
+                </div>
+            </div>
+            <div class="iv-row">
+                <span class="iv-label">Descanso de ronda</span>
+                <div class="iv-stepper">
+                    <button class="iv-btn" data-field="fullRestSec" data-delta="-5">−</button>
+                    <span class="iv-value" id="iv-fullRestSec">01:00</span>
+                    <button class="iv-btn" data-field="fullRestSec" data-delta="5">+</button>
+                </div>
+            </div>
+            <div class="iv-row">
+                <span class="iv-label">Ejercicios por ronda</span>
+                <div class="iv-stepper">
+                    <button class="iv-btn" data-field="exercises" data-delta="-1">−</button>
+                    <span class="iv-value" id="iv-exercises">4</span>
+                    <button class="iv-btn" data-field="exercises" data-delta="1">+</button>
+                </div>
+            </div>
+        </div>
+
+        <p class="iv-summary" id="iv-summary"></p>
+
+        <!-- Presets: saved on the USER, so they follow the client to the phone. -->
+        <div class="iv-presets">
+            <select id="iv-preset-select" class="iv-select"><option value="">— Mis rutinas —</option></select>
+            <input id="iv-preset-name" class="iv-name" type="text" placeholder="Nombre" maxlength="40">
+            <button class="clock-btn iv-sm" id="iv-save">Guardar</button>
+            <button class="clock-btn iv-sm" id="iv-delete">Borrar</button>
+        </div>
+    </div>
+
+</div>
+
+<!-- Shown every time an interval workout starts. The client asked for this: it is
+     the moment they commit, and it should feel like one. -->
+<div id="iv-disclaimer">
+    <div class="iv-card">
+        <h3>¡HORA DE HACER O MORIR!</h3>
+        <p>Cuando empiece el reloj, no para. Sin pausas, sin excusas, sin mirar el teléfono.
+           Tú contra el cronómetro.</p>
+        <p class="iv-plan" id="iv-disclaimer-plan"></p>
+        <div class="iv-card-actions">
+            <button class="clock-btn" id="iv-go">ESTOY LISTO</button>
+            <button class="clock-btn" id="iv-cancel" style="background:#0D0D0D;color:#FFDB89;border:2px solid rgba(255,219,137,.4)">Todavía no</button>
+        </div>
+    </div>
 </div>

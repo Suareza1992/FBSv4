@@ -1,7 +1,7 @@
 # FitBySuárez — design guide
 
 How Angel wants things to look. **Read this before any UI work.** Where it is silent, keep matching
-the existing brand and decide without asking: Angel delegated styling to Claude (2026-10-05).
+the existing brand and decide without asking — styling calls are delegated, not escalated (2026-10-05).
 
 ## Baseline (already in the product)
 
@@ -43,7 +43,7 @@ local preview is a small picture-in-picture. The reference replaces both with a 
 
 ### Decisions (answered by Angel, 2026-10-05)
 
-1. **Portrait uses Claude's proposal, landscape uses Angel's reference.** Portrait: the other
+1. **Portrait uses the proposed layout, landscape uses Angel's reference.** Portrait: the other
    person on top (~50% of the height); you and the current exercise side by side below
    (30 / 20 of the area); controls floating over the big tile. Landscape: the other person on
    the right, the exercise above you on the left.
