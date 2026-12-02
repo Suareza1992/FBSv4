@@ -511,6 +511,24 @@ document.addEventListener('DOMContentLoaded', () => {
         },
         clear() { try { localStorage.removeItem(DAY_CLIP_KEY); } catch { /* no-op */ } },
     };
+    // The calendar's two clipboards (a single copied workout, and a multi-day
+    // selection) were on sessionStorage, which is scoped to ONE TAB and can never
+    // be shared — so copying a day in the calendar window stayed invisible in the
+    // builder window even after the program-day clipboard was fixed. Same storage,
+    // same TTL, same cross-window event as DayClipboard.
+    const XStore = {
+        get(key) {
+            try {
+                const o = JSON.parse(localStorage.getItem(key) || 'null');
+                if (!o) return null;
+                if (!o.at || Date.now() - o.at > DAY_CLIP_TTL_MS) { localStorage.removeItem(key); return null; }
+                return o.v;
+            } catch { return null; }
+        },
+        set(key, v) { try { localStorage.setItem(key, JSON.stringify({ v, at: Date.now() })); } catch { /* no-op */ } },
+        del(key)    { try { localStorage.removeItem(key); } catch { /* no-op */ } },
+    };
+
     // Thin readers so the call sites below stay as legible as the old variables.
     const copiedDay       = () => DayClipboard.get()?.data   || null;
     const copiedDaySource = () => DayClipboard.get()?.source || null;
@@ -524,8 +542,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let routineCooldownItems = [];   // [{id, name, videoUrl}]
     let currentClientViewId = null;
     let currentNotifFilter = '7days';
-    let copiedWorkoutData = JSON.parse(sessionStorage.getItem('fbs_copiedWorkout') || 'null'); // Store copied workout (single day)
-    let copiedMultiDayData = JSON.parse(sessionStorage.getItem('fbs_copiedMultiDay') || 'null'); // Store copied multi-day workouts with spacing
+    let copiedWorkoutData = XStore.get('fbs_copiedWorkout'); // a single day copied from a client's calendar
+    let copiedMultiDayData = XStore.get('fbs_copiedMultiDay'); // a multi-day selection, with its spacing
     let selectedCopyDays = new Set(); // Track selected days for multi-day copy
 
     // NEW: Workout Editor State (For the Orange Modal)
@@ -3462,8 +3480,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Load saved workouts onto the calendar
         loadClientWorkoutsToCalendar(clientId);
 
-        // If days are still on the clipboard (e.g. after a refresh, restored from
-        // sessionStorage), re-show the persistent chip so paste is discoverable.
+        // If days are still on the clipboard (after a refresh, or copied in ANOTHER
+        // window — the clipboards are shared now), re-show the persistent chip so
+        // paste is discoverable.
         renderCalendarClipboardChip();
 
     // Turn a saved ClientWorkout back into a PROGRAM day — the exact inverse of
@@ -8725,8 +8744,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 copiedWorkoutData = await response.json();
                 copiedMultiDayData = null; // Clear multi-day when single copy is used
                 clearProgramClipboard(); // a calendar copy supersedes a copied program day
-                sessionStorage.setItem('fbs_copiedWorkout', JSON.stringify(copiedWorkoutData));
-                sessionStorage.removeItem('fbs_copiedMultiDay');
+                XStore.set('fbs_copiedWorkout', copiedWorkoutData);
+                XStore.del('fbs_copiedMultiDay');
                 renderCalendarClipboardChip(); // multi-day clipboard gone → hide its chip
                 showToast('Workout copiado. Usa el botón "Pegar" en cualquier otro día.', 'success');
             } else {
@@ -8928,8 +8947,8 @@ document.addEventListener('DOMContentLoaded', () => {
     window.clearCalendarClipboard = () => {
         copiedMultiDayData = null;
         copiedWorkoutData  = null;
-        sessionStorage.removeItem('fbs_copiedMultiDay');
-        sessionStorage.removeItem('fbs_copiedWorkout');
+        XStore.del('fbs_copiedMultiDay');
+        XStore.del('fbs_copiedWorkout');
         renderCalendarClipboardChip();
         renderCalendarUndoPill();
     };
@@ -9017,8 +9036,8 @@ document.addEventListener('DOMContentLoaded', () => {
         copiedMultiDayData = workoutsWithOffsets;
         copiedWorkoutData = null; // Clear single-day copy
         clearProgramClipboard(); // a calendar copy supersedes a copied program day
-        sessionStorage.setItem('fbs_copiedMultiDay', JSON.stringify(copiedMultiDayData));
-        sessionStorage.removeItem('fbs_copiedWorkout');
+        XStore.set('fbs_copiedMultiDay', copiedMultiDayData);
+        XStore.del('fbs_copiedWorkout');
         window.clearCopySelection();
         renderCalendarClipboardChip(); // persistent chip: stays until "Terminar"
         showToast(`${workoutsWithOffsets.length} día${workoutsWithOffsets.length > 1 ? 's' : ''} copiado${workoutsWithOffsets.length > 1 ? 's' : ''}. Usa el botón "Pegar" en el día donde quieres que inicie.`, 'success');
@@ -9244,8 +9263,19 @@ document.addEventListener('DOMContentLoaded', () => {
     // client-calendar window and the program-builder window's cells flip to
     // "Pegar" on the spot, with the chip appearing, no refresh needed.
     window.addEventListener('storage', (e) => {
-        if (e.key !== DAY_CLIP_KEY) return;
-        syncCopyPasteButtons();
+        if (e.key === DAY_CLIP_KEY) { syncCopyPasteButtons(); return; }
+        // The other two are mirrored into module-level variables, so the other
+        // window has to re-read them — the event carries the change, but these
+        // call sites all read the variable, not storage.
+        if (e.key === 'fbs_copiedWorkout') {
+            copiedWorkoutData = XStore.get('fbs_copiedWorkout');
+            renderCalendarClipboardChip?.();
+            syncCopyPasteButtons();
+        } else if (e.key === 'fbs_copiedMultiDay') {
+            copiedMultiDayData = XStore.get('fbs_copiedMultiDay');
+            renderCalendarClipboardChip?.();
+            syncCopyPasteButtons();
+        }
     });
 
     const syncCopyPasteButtons = () => {
@@ -12723,7 +12753,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         showToast('Workout pegado exitosamente.', 'success');
                         commitUndoPoint(); // paste landed — offer "Deshacer"
                         copiedWorkoutData = null;
-                        sessionStorage.removeItem('fbs_copiedWorkout');
+                        XStore.del('fbs_copiedWorkout');
                     }
                 } catch(e) {
                     console.error(e);
@@ -14528,7 +14558,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // One clipboard at a time: copying a program day supersedes any copied
             // calendar workout, so the calendar's "Pegar" pastes THIS program day.
             copiedWorkoutData = null; copiedMultiDayData = null;
-            sessionStorage.removeItem('fbs_copiedWorkout'); sessionStorage.removeItem('fbs_copiedMultiDay');
+            XStore.del('fbs_copiedWorkout'); XStore.del('fbs_copiedMultiDay');
             renderCalendarClipboardChip(); // multi-day clipboard superseded → hide its chip
             syncCopyPasteButtons(); // all cells → Pegar
             // Flash the cell to confirm copy

@@ -6242,3 +6242,39 @@ any text field" — which is what the trainer was originally trying to do by han
 selecting a paragraph with the mouse. The system-clipboard write is best-effort:
 a denied permission must not break the structured copy, which is the one that
 matters.
+
+### There were three clipboards, not one
+
+The fix above moved the program-day clipboard to `localStorage` and it still did
+not work for the trainer, because this app has **three** clipboards and only one
+of them had been looked at:
+
+| Clipboard | Was | Could it cross windows? |
+|---|---|---|
+| `DayClipboard` — a program-builder day | localStorage | yes |
+| `copiedWorkoutData` — a day copied from a client's calendar | `sessionStorage` | **never** |
+| `copiedMultiDayData` — a multi-day selection with spacing | `sessionStorage` | **never** |
+
+`sessionStorage` is scoped to a single tab by specification. It is not a matter
+of the event not firing or the value being stale — a second window cannot read it
+at all, ever. So copying with the calendar's own "Copiar" was incapable of
+reaching another window no matter what the program-day clipboard did.
+
+All three now share `XStore`, with the same 12-hour expiry. The `storage`
+listener has to do slightly more work for the latter two than for `DayClipboard`:
+they are mirrored into module-level `let` variables that every call site reads,
+so the listener re-reads storage into those variables rather than just repainting.
+Repainting alone would have shown "Pegar" over a variable that was still null.
+
+Verified across two real windows: a copy propagates, switching from a single-day
+copy to a multi-day selection propagates *and* clears the superseded one, and a
+clear propagates. Transitions in both directions, not just the first write.
+
+### The trap that hid all of this
+
+The first fix was correct and deployed, and still appeared to do nothing, because
+both of the trainer's windows had been open since before the deploy. A loaded page
+keeps its JavaScript; `cache-control: max-age=0` only governs the next *fetch*,
+and nothing refetches `app.js` until a reload. Same failure mode as the SETENS
+stale-tab bug. **After any change to `app.js`, say so explicitly: the fix is not
+live for anyone whose tab predates it.**
