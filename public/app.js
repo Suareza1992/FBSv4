@@ -11937,16 +11937,53 @@ document.addEventListener('DOMContentLoaded', () => {
         const bulletRe      = /^\s*(?:\d+[.)]|[-*+])\s+(.*\S)\s*$/;
         const restRe        = /\b(descanso|rest day|d[ií]a de descanso|rest)\b/i;
         const activeRestRe   = /\b(descanso activo|active rest|movilidad|cardio ligero)\b/i;
+        // "Week 2", "Semana 2", "## Week 2 -", "### Week 2 — Day 3: Pull".
+        // A week header does NOT create a day. It says which week the days that
+        // FOLLOW belong to, which is what lets a routine restart at "Day 1" in
+        // every week instead of counting 1..35 straight through.
+        const weekHeaderRe  = /^\s*#{0,6}\s*\**\s*(?:semana|week)\s*#?\s*(\d+)\s*\**\s*[:\-–—.)]*\s*(.*?)\s*\**\s*$/i;
+        // Day-level notes that are NOT exercises. "**Format:** 4 Rounds Total" and
+        // "**Activity:** light walking" were being parsed as exercises, producing
+        // rows literally called "Format" and "Activity".
+        const metaBulletRe  = /^\*{0,2}\s*(?:formato|format|actividad|activity|notas?|notes?|objetivo|goal|duraci[óo]n|duration)\s*:?\s*\*{0,2}\s*:?\s*(.+?)\s*$/i;
 
         const days = [];
         let current = null;
+        let currentWeek = null;   // set by a "Week N" / "Semana N" header
         let programTitle = '';
-        const pushCurrent = () => { if (current) days.push(current); current = null; };
+        const pushCurrent = () => {
+            if (!current) { current = null; return; }
+            if (current.notes.length) {
+                // There is no day-level note field in the builder, and inventing one
+                // the UI never reads would lose the text just as surely as dropping
+                // it. The day NAME is rendered on the card, so it goes there, where
+                // the trainer can see it and edit it.
+                let name = [current.name, current.notes.join(' · ')].filter(Boolean).join(' · ');
+                if (name.length > 140) name = name.slice(0, 139).trimEnd() + '…';
+                current.name = name;
+            }
+            delete current.notes;
+            days.push(current);
+            current = null;
+        };
 
         for (const raw of lines) {
-            const line = raw.trimEnd();
+            let line = raw.trimEnd();
             if (!line.trim()) continue;
             if (/^\s*-{3,}\s*$/.test(line)) continue; // horizontal rule
+
+            // Weeks are checked BEFORE the H1 title, or a routine that opens with
+            // "# Semana 1" would donate its first week to the program title.
+            const wh = line.match(weekHeaderRe);
+            if (wh) {
+                currentWeek = parseInt(wh[1], 10) || null;
+                const tail = (wh[2] || '').trim();
+                // "### Week 2 - Day 3: Pull" puts both on one line; "### Week 2 -"
+                // with the day on the next line is just as common. Handle both by
+                // re-running the day matcher on whatever followed the week.
+                if (!tail || !dayHeaderRe.test(tail)) continue;
+                line = tail;
+            }
 
             // First H1 (before any day) becomes the suggested program title
             const h1 = line.match(/^\s*#\s+(?!#)(.*\S)\s*$/);
@@ -11959,7 +11996,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const name = (dh[2] || '').replace(/[*#]/g, '').trim();
                 const isActiveRest = activeRestRe.test(name);
                 const isRest = !isActiveRest && restRe.test(name);
-                current = { dayNum, name, isRest, isActiveRest, exercises: [] };
+                current = { dayNum, name, isRest, isActiveRest, exercises: [], notes: [], weekNum: currentWeek };
                 continue;
             }
             if (!current) continue; // ignore intro text before the first "Día N"
@@ -11968,13 +12005,40 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!b) continue;
             const content = b[1];
 
+            // "**Format:** 4 Rounds Total" is a note about the day, not an exercise.
+            const meta = content.match(metaBulletRe);
+            if (meta) { current.notes.push(meta[1].replace(/\*+/g, '').trim()); continue; }
+
             // Exercise names = bold **...** segments (keeps names that contain " + " inside)
             const boldNames = [...content.matchAll(/\*\*(.+?)\*\*/g)].map(m => normalizeExerciseName(m[1])).filter(Boolean);
 
-            // Stats = first (...) after removing bold names and italic *(nota)* annotations
+            // Stats = everything left once the exercise name(s) are removed.
+            //
+            // This used to be "the first (...)", which threw away the half that
+            // matters in the commonest AI-written format:
+            //
+            //   **Incline Dumbbell Bench Press:** 4 sets x 10 reps (Rest: 90 sec)
+            //
+            // kept "Rest: 90 sec" and LOST "4 sets x 10 reps" — the prescription
+            // itself. Worse, a line with no parentheses at all,
+            //
+            //   **Kettlebell Swings:** 30 sec work / 30 sec rest
+            //
+            // produced no stats whatsoever.
+            //
+            // So take the whole remainder, and unwrap it only when it is nothing
+            // BUT a parenthetical — the older "**Name** (4x10, 90s)" style, where
+            // the brackets are packaging rather than content.
             let remainder = content.replace(/\*\*(.+?)\*\*/g, ' ').replace(/\*\([^)]*\)\*/g, ' ');
-            const statsMatch = remainder.match(/\(([^)]*)\)/);
-            const statsRaw = statsMatch ? statsMatch[1].trim() : '';
+            remainder = remainder
+                .replace(/\*+/g, ' ')
+                .replace(/\s{2,}/g, ' ')
+                // Leading joiners left behind by the removed names: the ":" of
+                // "**Name**: 3x10", and the "+" of a "**A** + **B**" superset.
+                .replace(/^(?:\s*[:\-–—+]\s*)+/, '')
+                .trim();
+            const wrapped = remainder.match(/^\(([^)]*)\)$/);
+            const statsRaw = (wrapped ? wrapped[1] : remainder).trim();
 
             // Fallback when no bold markers: split pre-parenthesis text by " + "
             let names = boldNames;
@@ -11989,13 +12053,25 @@ document.addEventListener('DOMContentLoaded', () => {
             const prefix = prefixMatch ? prefixMatch[1].trim() : '';
             const rest = prefixMatch ? statsRaw.slice(prefixMatch[0].length) : statsRaw;
             const parts = rest.split(/\s*\/\s*/).map(s => s.trim()).filter(Boolean);
+            // Putting the shared prefix back on a part. Two long-standing bugs here:
+            //   "3x" + "10"     joined with a space gave "3x 10"   (should be "3x10")
+            //   "3x" + "3x12"   gave "3x 3x12"                     (part was already complete)
+            // So: glue tight when the prefix ends in a digit+x, and skip the prefix
+            // entirely for a part that already carries its own "NxM".
+            const glue = /\d[x×]$/i.test(prefix) ? '' : ' ';
+            const withPrefix = (part) =>
+                (!prefix || /\d\s*[x×]\s*\d/.test(part)) ? part : prefix + glue + part;
 
             const exercises = names.map((nm, i) => {
                 let stats = '';
                 if (statsRaw) {
-                    if (parts.length === names.length) stats = [prefix, parts[i]].filter(Boolean).join(' ');
-                    else if (i === 0)                  stats = statsRaw;
-                    else                               stats = prefix;
+                    // One exercise means there is nothing to distribute. Taking the
+                    // text apart and rejoining it could only damage it — "(4x10, 90s)"
+                    // came back as "4x 10, 90s".
+                    if (names.length === 1)                 stats = statsRaw;
+                    else if (parts.length === names.length) stats = withPrefix(parts[i]);
+                    else if (i === 0)                       stats = statsRaw;
+                    else                                    stats = prefix;
                 }
                 return { name: nm, stats, video: '', isSuperset: i > 0, supersetHead: false };
             });
@@ -12006,9 +12082,22 @@ document.addEventListener('DOMContentLoaded', () => {
         return { programTitle, days: days.filter(d => d.exercises.length || d.isRest || d.isActiveRest) };
     };
 
-    // Map a 1-based routine day number → { weekIndex, daySlot } within the 7-day grid.
-    const dayNumToSlot = (dayNum) => {
-        const idx = Math.max(0, dayNum - 1);
+    // Map a routine day → { weekIndex, daySlot } within the 7-day grid.
+    //
+    // Two dialects, and they must not fight each other:
+    //
+    //   • Explicit weeks — "### Week 3" followed by "Day 2: ..." — the header wins
+    //     and the day number is a slot inside that week, so every week is free to
+    //     restart at Day 1. Without this, week 2's "Day 1" lands on week 1's "Day 1"
+    //     and silently overwrites it; a 5-week routine imports as 7 days.
+    //
+    //   • No week headers — days run 1..28 and the week is inferred by dividing by
+    //     seven. Every routine imported before weeks existed reads this way, so the
+    //     old path stays exactly as it was whenever weekNum is absent.
+    const dayNumToSlot = (dayNum, weekNum) => {
+        const n = Math.max(1, parseInt(dayNum, 10) || 1);
+        if (weekNum > 0) return { weekIndex: weekNum - 1, daySlot: ((n - 1) % 7) + 1 };
+        const idx = n - 1;
         return { weekIndex: Math.floor(idx / 7), daySlot: (idx % 7) + 1 };
     };
 
@@ -12036,7 +12125,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (!parsed.days.length) {
             previewEl.innerHTML = `<div class="text-center py-6 text-sm text-[#FFDB89]/40">
-                No se detectaron días. Asegúrate de que cada día empiece con "Día 1:", "Día 2:", etc.</div>`;
+                No se detectaron días. Asegúrate de que cada día empiece con "Día 1:", "Día 2:", etc. Si la rutina tiene varias semanas, añade "Semana 1", "Semana 2"… y los días pueden reiniciarse en "Día 1" dentro de cada una.</div>`;
             confirmBtn.disabled = true;
             return;
         }
@@ -12044,7 +12133,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const prog = programsCache.find(p => (p._id == currentProgramId) || (p.id == currentProgramId));
         const dayNames = ['Día 1','Día 2','Día 3','Día 4','Día 5','Día 6','Día 7'];
         const rows = parsed.days.map(d => {
-            const { weekIndex, daySlot } = dayNumToSlot(d.dayNum);
+            const { weekIndex, daySlot } = dayNumToSlot(d.dayNum, d.weekNum);
             const occupied = prog?.weeks?.[weekIndex]?.days?.[String(daySlot)];
             const isOccupied = !!(occupied && (occupied.exercises?.length || occupied.isRest || occupied.isActiveRest));
             const slotLabel = `Sem ${weekIndex + 1} · ${dayNames[daySlot - 1]}`;
@@ -12179,7 +12268,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let imported = 0, skipped = 0;
         for (const d of lastParsedRoutine.days) {
-            const { weekIndex, daySlot } = dayNumToSlot(d.dayNum);
+            const { weekIndex, daySlot } = dayNumToSlot(d.dayNum, d.weekNum);
             while (prog.weeks.length <= weekIndex) prog.weeks.push({ weekNumber: prog.weeks.length + 1, days: {} });
             if (!prog.weeks[weekIndex].days) prog.weeks[weekIndex].days = {};
             const key = String(daySlot);

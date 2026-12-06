@@ -6530,3 +6530,126 @@ dbpath, the real `server.js` booted against it, and 33 assertions —
 
 The Cloudinary public ids in the test were fake, which also proved the
 best-effort path: the delete completed with every image call failing.
+
+---
+
+## 74. A 5-week routine that imported as 7 days
+
+The import box in the program builder (**Programas → un programa → Importar
+rutina**) takes a routine pasted out of ChatGPT or Gemini and turns it into
+program days. Angel pasted a real 5-week plan into it and it came out wrong in
+four separate ways. Three of them were silent — nothing errored, nothing warned,
+you just got the wrong program.
+
+The routine looked like this, which is how these models write by default:
+
+```
+### Week 1 -
+Day 1: Upper Body (Push Focus)
+1. **Incline Dumbbell Bench Press:** 4 sets x 10 reps (Rest: 90 sec)
+...
+### Week 2 -
+Day 1: Upper Body (Push Focus)
+```
+
+### Bug 1 — weeks did not exist
+
+`parseRoutineText` only ever recognised `Día N` / `Day N`. The week came from
+arithmetic:
+
+```js
+const idx = dayNum - 1;
+return { weekIndex: Math.floor(idx / 7), daySlot: (idx % 7) + 1 };
+```
+
+That works only for a routine numbered 1..35 straight through. This one restarts
+at **Day 1** in every week, and a `Week N` heading is the only thing that says
+otherwise — so all five "Day 1"s mapped to week 1, day 1, and each overwrote the
+last. **35 days imported as 7.** The preview said "35 día(s)" while doing it,
+because the preview and the writer both called the same wrong function.
+
+The fix is a week header that sets state rather than creating a day:
+
+```js
+const weekHeaderRe = /^\s*#{0,6}\s*\**\s*(?:semana|week)\s*#?\s*(\d+)\s*\**\s*[:\-–—.)]*\s*(.*?)\s*\**\s*$/i;
+```
+
+and a `dayNumToSlot` that takes the week when there is one and keeps the old
+division when there isn't, so every routine imported before this still reads the
+same way:
+
+```js
+const dayNumToSlot = (dayNum, weekNum) => {
+    const n = Math.max(1, parseInt(dayNum, 10) || 1);
+    if (weekNum > 0) return { weekIndex: weekNum - 1, daySlot: ((n - 1) % 7) + 1 };
+    const idx = n - 1;
+    return { weekIndex: Math.floor(idx / 7), daySlot: (idx % 7) + 1 };
+};
+```
+
+Two details that cost a test each:
+
+- The week check has to run **before** the H1-title check, or a routine opening
+  with `# Semana 1` donates its first week to the program name.
+- `### Week 2 - Day 3: Pull` puts both on one line and `### Week 2 -` with the
+  day underneath is just as common. The week branch re-runs the day matcher on
+  whatever followed it, so both shapes work.
+
+### Bug 2 — the prescription was thrown away, the rest interval kept
+
+Stats were "the first `(...)` in the line". For
+
+```
+**Incline Dumbbell Bench Press:** 4 sets x 10 reps (Rest: 90 sec)
+```
+
+that is `Rest: 90 sec`. **"4 sets x 10 reps" — the actual prescription — was
+dropped**, and every exercise in the program read as a rest interval. Worse, a
+line with no parentheses at all (`**Kettlebell Swings:** 30 sec work / 30 sec
+rest`) produced no stats whatsoever.
+
+Now the whole remainder is kept, and unwrapped only when it is nothing *but* a
+parenthetical — the older `**Name** (4x10, 90s)` style, where the brackets are
+packaging rather than content.
+
+### Bug 3 — `Format:` and `Activity:` became exercises
+
+`* **Format:** 4 Rounds Total` parsed into an exercise literally named
+"Format". These are notes about the day. There is no day-level note field in the
+builder, and adding one the UI never renders would lose the text just as surely
+as dropping it — so the note is appended to the day **name**, which is drawn on
+the card and can be edited: `HIIT Conditioning · 4 Rounds Total (Rest 90 seconds
+between rounds)`. Truncated at 140 characters with an ellipsis.
+
+### Bug 4 (pre-existing) — `4x10` came out as `4x 10`
+
+Found by the regression suite, not by the routine. Stats are split into a shared
+prefix and per-exercise parts so a superset line can distribute them:
+
+```js
+stats = [prefix, parts[i]].filter(Boolean).join(' ');
+```
+
+With one exercise there is nothing to distribute, and taking the text apart could
+only damage it: `(4x10, 90s)` came back as `4x 10, 90s`. On a superset it was
+worse — `(3x10 / 3x12)` gave `3x 10` and **`3x 3x12`**, because the shared prefix
+was prepended to a part that already carried its own count.
+
+So: never split for a single exercise; glue tight when the prefix ends in
+digit+`x`; and skip the prefix entirely for a part that already contains its own
+`NxM`.
+
+### Verifying it
+
+A 23-assertion suite, written so that **seven of the assertions are the old
+behaviour** — days 1..8 still rolling into week 2 by division, the legacy
+`(4x10, 90s)` unwrap, superset distribution, H1 titles, Spanish rest and active
+rest. Those are the ones that matter: the parser's users are routines already
+imported, and a "fix" that re-reads them differently is a regression.
+
+Then end to end against a **throwaway mongod**, never production: paste the
+multi-week routine into the real modal, Analizar, check the preview routes to
+`Sem 1 · Día 1`, `Sem 1 · Día 3`, `Sem 1 · Día 6`, `Sem 2 · Día 1`,
+`Sem 5 · Día 5`, click Importar, then read the program document back and confirm
+five weeks exist, weeks 3 and 4 are created empty as padding, the rest day has
+`isRest: true` and zero exercises, and no exercise anywhere is called "Format".
