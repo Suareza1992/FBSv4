@@ -125,7 +125,7 @@ a duplicate insert throws instead of corrupting the ledger.
 | **S4** | Money stored as floating-point USD (`invoice.amount_paid / 100`). | Summing floats drifts. Integer cents is the standard. |
 | **S5** | Cancelled subscriptions are marked `overdue`. | "Cancelled" is not "overdue". The status enum has no `cancelled`, so reporting is wrong. |
 | **S6** | No superadmin oversight — `/api/payments` filters strictly by `trainerId: req.user.id`. | Inconsistent with the oversight model used elsewhere. |
-| **S7** | `invoice.payment_failed` unhandled — no dunning. | A card that starts failing just silently stops paying. Nobody is told. |
+| **S7** | `invoice.payment_failed` unhandled — no dunning. | A card that starts failing just silently stops paying. Nobody is told. Designed in [ROADMAP-retention-and-dunning.md](ROADMAP-retention-and-dunning.md). |
 | **S8** | A client cannot cancel their own subscription; only the trainer can. | Likely a consumer-protection problem, and a support burden. |
 
 ---
@@ -177,7 +177,14 @@ Current plans: **$95/mo subscription** and **$260 one-time (3 Progresiones)**.
   accountant, do not guess. Stripe Tax is not enabled.
 - **Receipts** beyond Stripe's own automatic email.
 - **Proration / plan changes.**
-- **Failed-payment recovery (dunning).**
+- **Failed-payment recovery (dunning), and automatic enforcement of an unpaid invoice.**
+  The *lock* exists (`User.isActive`, `middleware/auth.js`, `public/account-inactive.js`);
+  nothing decides to pull it, and nothing ever writes `status: 'overdue'` to the database —
+  the payments table computes that for display only (`public/app.js:12239`). Full design,
+  including why the grace period should be 7 days rather than 3, in
+  [ROADMAP-retention-and-dunning.md](ROADMAP-retention-and-dunning.md). **S5 and S1 block it:**
+  an auto-lock that reads `overdue` inherits both bugs, and the symptom is a paying client
+  locked out.
 - **Revenue reporting.** No aggregate view; the trainer reads a list.
 
 ---
