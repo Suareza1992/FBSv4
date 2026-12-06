@@ -52,8 +52,8 @@ So the work is **not** building a lock. It is deciding when to pull it.
 
 ### Recommended design
 
-**Grace period: 7 days, not 3–5.** Angel suggested 3–5 and asked for a view. 7, for one
-specific reason: **most payments here are marked paid by hand.** ATH Móvil has no
+**Grace period: 7 days. DECIDED by Angel, 2026-12-06** — he suggested 3–5, asked for a view,
+and took 7. The reason to keep it at 7 rather than drift back down later: **most payments here are marked paid by hand.** ATH Móvil has no
 self-serve API without a Business account (see the ATH Móvil section of
 `PAYMENTS-LAUNCH-AUDIT.md`), and Venmo and cash are the same — the client pays, then the
 *trainer* has to open the app and mark it. A 3-day window means a client who paid on time
