@@ -6447,3 +6447,86 @@ below 375px. It now wraps.
 which made it *worse at every width* — `flex-1` sets `flex-basis: 0`, so the
 item's hypothetical size is zero, the row never wraps, and `min-width: auto`
 then forces it past the edge. `flex-wrap` with natural widths is what wraps.
+
+---
+
+## 73. Deleting your own account
+
+App Store Guideline 5.1.1(v): an app that supports account creation must let
+the user delete that account from inside the app. FitBySuárez arguably does not
+support account creation — there is no sign-up screen, a trainer creates the
+account and emails an invite — but that is an argument you win *after* a
+rejection, which costs a review cycle. This was cheaper than the gamble.
+
+`DELETE /api/me`, with **Perfil → Eliminar mi cuenta** on the phone and
+**Ajustes → Eliminar mi cuenta** on the web. Both, not just the phone: it is one
+account on one backend, and a client who could "delete" on the phone and still
+sign in at fitbysuarez.com would be a lie told to a reviewer.
+
+### It is a hard delete, and it has to be
+
+The app already had a deletion: the trainer-side `isDeleted: true`, which hides
+a client from a list. That is not what Apple means, and a reviewer who asks
+what "deleted" does here has to get the real answer. So the user document goes,
+along with every collection keyed to them — workouts, logs, measurements, saved
+meals, personal foods, meal-plan assignment, notifications, call sessions — and
+their images on Cloudinary, which live outside Mongo and therefore outside any
+cascade Mongo could do for us.
+
+The Cloudinary calls are individually wrapped and best-effort **on purpose**. An
+orphaned image is a smaller problem than telling someone their account was
+deleted when a CDN hiccup stopped it halfway.
+
+### Two things deliberately survive
+
+**Paid invoices.** They record money that really moved. But a `Payment` whose
+`clientId` points at nothing renders as a blank row forever, so deletion writes
+`clientNameSnapshot` and the payments list falls back to it. The row keeps the
+name; the account does not keep the person.
+
+**A departing trainer's work.** Their clients, programs, recipes, meal plans and
+groups transfer to the superadmin rather than being destroyed — deleting a
+trainer's programs would blank the calendar of every client still following one.
+Their own personal record is still deleted. The confirmation dialog says this
+in plain Spanish before anything happens, because "delete my account" meaning
+"and also hand my clients to someone else" is not something to discover after.
+
+The superadmin cannot delete itself: it owns every program, recipe and meal plan
+in the business. Hidden in both UIs and refused by the server, because a UI that
+merely hides a control is not a rule.
+
+### The trap: never answer 401 for a wrong password
+
+The endpoint asks for the password again even though the request is already
+authenticated — the threat model is an unlocked phone on a gym bench, and this
+is the only action in the app that cannot be undone.
+
+The first version answered `401` for a wrong password, which is semantically
+defensible and completely wrong here. `apiFetch` on both clients treats **any**
+401 as "your session expired": it clears local state and reloads to the sign-in
+screen. So mistyping your password while confirming a deletion silently logged
+you out instead of saying "Contraseña incorrecta."
+
+It answers `403 { code: 'BAD_PASSWORD' }`. The session is valid; it is the
+confirmation that failed. **Before returning 401 from any new endpoint, check
+what the client's shared fetch wrapper does with one.**
+
+### How it was verified
+
+A destructive endpoint should not ship unexercised, and production is the only
+database the repo is wired to. So: a throwaway `mongod` on its own port and
+dbpath, the real `server.js` booted against it, and 33 assertions —
+
+- client path: wrong password rejected and the account survives it; the session
+  still usable afterwards; correct password deletes; cookie cleared; every owned
+  collection emptied; the invoice kept with its name snapshot; the deleted
+  account can no longer sign in
+- trainer path: the trainer is gone, their client survives and now belongs to
+  the superadmin, their programs and recipes moved with them
+- superadmin: refused, still exists
+- and the whole web flow clicked through in a real browser at 440px — typo
+  first (stays signed in, modal open, error shown), then the real deletion
+  (local state cleared, landed on the sign-in page), confirmed in the database
+
+The Cloudinary public ids in the test were fake, which also proved the
+best-effort path: the delete completed with every image call failing.

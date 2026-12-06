@@ -1400,6 +1400,11 @@ const PaymentSchema = new mongoose.Schema({
     dueDate:     { type: String, required: true },                            // YYYY-MM-DD
     paidDate:    { type: String, default: null },                             // YYYY-MM-DD when marked paid
     notes:       { type: String, default: '' },
+    // Written only when the client deletes their own account. The Payment row
+    // survives (it is a financial record of work that was really done and
+    // really paid for) but its clientId then points at nothing, so the name is
+    // snapshotted here or the invoice list shows a blank row forever.
+    clientNameSnapshot: { type: String, default: '' },
     createdAt:   { type: Date, default: Date.now },
     // ── Stripe fields ──────────────────────────────────────────────────────────
     type:                    { type: String, enum: ['manual','subscription','one_time','stripe_invoice','trial'], default: 'manual' },
@@ -1621,6 +1626,117 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
 app.post('/api/auth/logout', (req, res) => {
     res.clearCookie('auth_token', { httpOnly: true, secure: IS_HTTPS, sameSite: IS_HTTPS ? 'strict' : 'lax' });
     res.json({ message: 'Logged out' });
+});
+
+// ==========================================================================
+// --- ACCOUNT DELETION (the user's own account, from inside the app) -------
+// ==========================================================================
+//
+// App Store Guideline 5.1.1(v): an app that supports account creation must
+// also let the user delete that account from inside the app. Our exemption
+// argument is real — there is no sign-up screen, a trainer creates the
+// account — but it is an argument you win AFTER a rejection, which costs a
+// review cycle. This is cheaper than the gamble.
+//
+// It is a HARD delete, not `isDeleted: true`. The trainer-side soft delete
+// hides a client from a list; Apple means the data is gone, and a reviewer who
+// asks what "deleted" means here has to get the real answer.
+//
+// The password is required again even though the request is authenticated. A
+// phone left unlocked on a gym bench is the actual threat model, and this is
+// the one action in the app that cannot be undone.
+app.delete('/api/me', authenticateToken, async (req, res) => {
+    try {
+        const { password } = req.body || {};
+        const user = await User.findById(req.user.id);
+        if (!user) return res.status(404).json({ message: 'Cuenta no encontrada.' });
+
+        // The superadmin owns every program, recipe and meal plan in the
+        // business. Deleting it would take the platform down with it.
+        if (user.isSuperadmin) {
+            return res.status(403).json({ message: 'La cuenta principal no se puede eliminar desde la app.' });
+        }
+        if (!password) return res.status(400).json({ message: 'Escribe tu contraseña para confirmar.' });
+        // 403, NOT 401. The session is perfectly valid — it is the confirmation
+        // that failed. Both clients treat a 401 as "your session expired" and
+        // throw the user back to the sign-in screen, so answering 401 here
+        // would log someone out for a typo instead of telling them about it.
+        if (!(await bcrypt.compare(password, user.password))) {
+            return res.status(403).json({ code: 'BAD_PASSWORD', message: 'Contraseña incorrecta.' });
+        }
+
+        const uid = user._id;
+
+        // ── A trainer leaving must not take their clients with them ─────────
+        // Their people and the work they built are the business's, not theirs;
+        // deleting a trainer's programs would blank the calendar of every
+        // client still following one. Everything transfers to the superadmin.
+        if (user.role === 'trainer') {
+            const admin = await User.findOne({ isSuperadmin: true }).select('_id');
+            if (!admin) {
+                return res.status(409).json({ message: 'No se puede eliminar: no hay cuenta principal a la cual transferir.' });
+            }
+            await Promise.all([
+                User.updateMany({ trainerId: uid }, { $set: { trainerId: admin._id } }),
+                Program.updateMany({ trainerId: uid }, { $set: { trainerId: admin._id } }),
+                Recipe.updateMany({ trainerId: uid }, { $set: { trainerId: admin._id } }),
+                MealPlan.updateMany({ trainerId: uid }, { $set: { trainerId: admin._id } }),
+                MealPlanAssignment.updateMany({ trainerId: uid }, { $set: { trainerId: admin._id } }),
+                Payment.updateMany({ trainerId: uid }, { $set: { trainerId: admin._id } }),
+                Group.updateMany({ createdBy: uid }, { $set: { createdBy: admin._id } }),
+                Notification.deleteMany({ trainerId: uid }),
+            ]);
+        }
+
+        // ── Images live outside Mongo, so they are deleted outside it ───────
+        // Best-effort on purpose: a Cloudinary hiccup must not leave the user
+        // with an account they were told was deleted. An orphaned image is a
+        // smaller problem than a deletion that silently failed.
+        const photos = await ProgressPhoto.find({ clientId: uid }).select('cloudinaryPublicId').lean();
+        for (const ph of photos) {
+            if (!ph.cloudinaryPublicId) continue;
+            try { await cloudinary.uploader.destroy(ph.cloudinaryPublicId, { type: 'upload', invalidate: true }); }
+            catch (e) { console.error('account-delete: cloudinary photo', ph.cloudinaryPublicId, e.message); }
+        }
+        try {
+            // Deterministic id, set by POST /api/me/profile-picture.
+            await cloudinary.uploader.destroy(`fitbysuarez/profile-pictures/user_${uid}`, { type: 'upload', invalidate: true });
+        } catch (e) { console.error('account-delete: cloudinary avatar', e.message); }
+
+        // ── Everything the person themselves generated ──────────────────────
+        await Promise.all([
+            ClientWorkout.deleteMany({ clientId: uid }),
+            WorkoutLog.deleteMany({ clientId: uid }),
+            WeightLog.deleteMany({ clientId: uid }),
+            NutritionLog.deleteMany({ clientId: uid }),
+            SavedMeal.deleteMany({ clientId: uid }),
+            BodyMeasurement.deleteMany({ clientId: uid }),
+            ProgressPhoto.deleteMany({ clientId: uid }),
+            PersonalFoodLibrary.deleteMany({ clientId: uid }),
+            MealPlanAssignment.deleteMany({ clientId: uid }),
+            AiUsage.deleteMany({ clientId: uid }),
+            Notification.deleteMany({ clientId: uid }),
+            CallSession.deleteMany({ $or: [{ callerId: uid }, { calleeId: uid }] }),
+        ]);
+
+        // Invoices stay — they record money that really moved — but they keep
+        // the name rather than the person. See clientNameSnapshot.
+        await Payment.updateMany(
+            { clientId: uid },
+            { $set: { clientNameSnapshot: `${user.name || ''} ${user.lastName || ''}`.trim() || 'Cuenta eliminada' } }
+        );
+
+        await User.findByIdAndDelete(uid);
+
+        // The cookie is useless now, but leaving it set means the next request
+        // from this browser carries a token for a user that does not exist.
+        res.clearCookie('auth_token', { httpOnly: true, secure: IS_HTTPS, sameSite: IS_HTTPS ? 'strict' : 'lax' });
+        console.log(`Account deleted: ${user.email} (${user.role})`);
+        res.json({ message: 'Tu cuenta y tus datos fueron eliminados.' });
+    } catch (e) {
+        console.error('Error deleting account:', e);
+        res.status(500).json({ message: 'No se pudo eliminar la cuenta. Intenta de nuevo.' });
+    }
 });
 
 // ==========================================================================
@@ -4509,7 +4625,13 @@ app.get('/api/payments', authenticateToken, authorizeRoles('trainer', 'admin', '
         const clients = await User.find({ _id: { $in: clientIds } }).select('name lastName').lean();
         const clientMap = {};
         clients.forEach(c => { clientMap[c._id.toString()] = `${c.name} ${c.lastName || ''}`.trim(); });
-        const populated = payments.map(p => ({ ...p, clientName: clientMap[p.clientId.toString()] || 'Cliente' }));
+        // A client who deleted their account is no longer in `clients`, so the
+        // name comes from the snapshot taken at deletion rather than reading
+        // 'Cliente' on every historical invoice they ever paid.
+        const populated = payments.map(p => ({
+            ...p,
+            clientName: clientMap[p.clientId.toString()] || p.clientNameSnapshot || 'Cliente',
+        }));
         res.json(populated);
     } catch (e) { res.status(500).json({ message: 'Error fetching payments' }); }
 });

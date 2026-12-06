@@ -2026,6 +2026,62 @@ document.addEventListener('DOMContentLoaded', () => {
                 } catch { showToast('Error de conexión.', 'error'); }
             });
 
+            // ── Danger zone: delete my own account ────────────────────────
+            // Guideline 5.1.1(v) is an App Store rule, but the web and the app
+            // are one account on one backend — offering it on the phone only
+            // would mean a client could "delete" their account and still be
+            // able to sign in here. The superadmin never sees the section;
+            // deleting it would take every program and meal plan with it, and
+            // DELETE /api/me refuses it regardless of what the UI shows.
+            const dangerZone = document.getElementById('danger-zone-section');
+            if (dangerZone && !profile.isSuperadmin) {
+                dangerZone.classList.remove('hidden');
+                const modal   = document.getElementById('delete-account-modal');
+                const pwInput = document.getElementById('delete-account-password');
+                const body    = document.getElementById('delete-account-body');
+                const isTrainerAcct = profile.role === 'trainer' || profile.role === 'admin';
+                if (body) {
+                    body.textContent = isTrainerAcct
+                        ? 'Se eliminarán tu perfil, tu foto y tus datos personales. Tus clientes y los programas, recetas y planes que creaste pasan a la cuenta principal para que nadie se quede sin rutina.'
+                        : 'Se eliminarán tu perfil, tus rutinas, tus medidas, tus fotos de progreso y tu historial de nutrición.';
+                }
+                const closeModal = () => { modal?.classList.add('hidden'); modal?.classList.remove('flex'); if (pwInput) pwInput.value = ''; };
+                document.getElementById('open-delete-account')?.addEventListener('click', () => {
+                    if (pwInput) pwInput.value = '';
+                    modal?.classList.remove('hidden'); modal?.classList.add('flex');
+                    pwInput?.focus();
+                });
+                document.getElementById('close-delete-account')?.addEventListener('click', closeModal);
+                document.getElementById('cancel-delete-account')?.addEventListener('click', closeModal);
+                document.getElementById('confirm-delete-account')?.addEventListener('click', async (ev) => {
+                    const btn = ev.currentTarget;
+                    const password = pwInput?.value || '';
+                    if (!password) { showToast('Escribe tu contraseña para confirmar.', 'error'); pwInput?.focus(); return; }
+                    btn.disabled = true;
+                    btn.textContent = 'Eliminando…';
+                    try {
+                        const r = await apiFetch('/api/me', { method: 'DELETE', body: JSON.stringify({ password }) });
+                        if (!r.ok) {
+                            const j = await r.json().catch(() => ({}));
+                            showToast(j.message || 'No se pudo eliminar la cuenta.', 'error');
+                            btn.disabled = false; btn.textContent = 'Eliminar mi cuenta';
+                            return;
+                        }
+                        // The server already cleared the cookie. Drop the local
+                        // copies too, or the next load restores a signed-in shell
+                        // for a user that no longer exists.
+                        window.LiveSession?.end();
+                        window.LiveSession?.disconnect();
+                        localStorage.removeItem('auth_user');
+                        sessionStorage.removeItem('fbs_last_module');
+                        location.reload();
+                    } catch {
+                        showToast('Error de conexión.', 'error');
+                        btn.disabled = false; btn.textContent = 'Eliminar mi cuenta';
+                    }
+                });
+            }
+
         } catch (e) { console.error('Error loading settings:', e); }
     };
 
