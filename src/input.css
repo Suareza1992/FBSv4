@@ -171,3 +171,80 @@ select optgroup {
   color: #FFFFFF;
 }
 select option:disabled { color: rgba(255, 255, 255, 0.4); }
+
+/* ─── Phone layout layer ──────────────────────────────────────────────────────
+   Everything below applies ONLY under 768px. Desktop is deliberately untouched:
+   these are fixes for what a finger and an iPhone do, not for the design.
+
+   1. 16px form text, because iOS Safari ZOOMS THE PAGE when you focus a field
+      whose font-size is under 16px. The app's inputs are `text-sm` (14px)
+      almost everywhere, so every tap on a field on an iPhone shoved the layout
+      sideways and left it zoomed. That is not a spacing bug in any one modal —
+      it is one browser rule hitting 300-odd inputs, so it is fixed once, here,
+      rather than by rewriting every class string.
+
+   2. 44px minimum height, which is Apple's minimum touch target in the Human
+      Interface Guidelines. The app's standard input is `p-2 text-sm` = 38px.
+
+   Checkboxes, radios, ranges, colour and file pickers are excluded from both:
+   they are drawn by the OS and sizing them here only breaks their layout. */
+@media (max-width: 767px) {
+  /* The :not() chain is load-bearing in a second way: `text-sm` is a class
+     (specificity 0,1,0) and a bare `select` is an element (0,0,1), so a plain
+     `select { font-size:16px }` LOSES to Tailwind and the select keeps zooming.
+     Every selector here is written to outweigh a single utility class. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+  select:not([hidden]),
+  textarea:not([hidden]) {
+    font-size: 16px;
+    min-height: 44px;
+  }
+  textarea:not([hidden]) { min-height: 72px; }
+
+  /* A thumb is about 44px across in both directions, and the close "×" on most
+     of the app's modals was a 13-to-18px-wide target. Width matters as much as
+     height and was the half nobody had looked at. `.fbs-inline-btn` opts a
+     button out, for the ones that are really text links inside a sentence. */
+  button:not(.fbs-inline-btn) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* A checkbox's real tap target is its label, and these were 20px tall. The
+     labels are already flex rows, so a min-height just centres them taller. */
+  label:has(input[type="checkbox"]),
+  label:has(input[type="radio"]) {
+    min-height: 44px;
+  }
+  input[type="checkbox"]:not(.fbs-inline-btn),
+  input[type="radio"]:not(.fbs-inline-btn) {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+/* ─── Bottom sheets on a phone ────────────────────────────────────────────────
+   Every modal in the app is a bottom sheet under 768px and a centred dialog
+   above it: `fixed inset-0 … items-end md:items-center`. The selector below
+   matches exactly that shape, so the rules reach all ~21 of them without a
+   class having to be added to each one by hand.
+
+   - A sheet sits flush against the bottom of the screen, which on an iPhone is
+     where the home indicator lives. Without the safe-area inset the last button
+     in a sheet sits underneath it.
+   - `p-7` (28px) is a good dialog padding on a laptop and a bad one on a phone:
+     it takes 56px off a 375px-wide screen before a single field is drawn. Only
+     sheets that asked for generous padding are pulled back, so a deliberately
+     full-bleed sheet (the photo viewer) keeps its own. */
+@media (max-width: 767px) {
+  .fixed.inset-0.items-end > div {
+    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  }
+  .fixed.inset-0.items-end > div.p-6,
+  .fixed.inset-0.items-end > div.p-7,
+  .fixed.inset-0.items-end > div.p-8 {
+    padding-left: 1.25rem;
+    padding-right: 1.25rem;
+    padding-top: 1.25rem;
+  }
+}

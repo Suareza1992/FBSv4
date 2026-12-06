@@ -317,6 +317,20 @@
       '#fbs-timer-pill button{background:transparent;border:0;color:' + GOLD + ';padding:6px;line-height:1;',
       'cursor:pointer;border-radius:9999px;font-size:13px;min-width:30px;min-height:30px}',
       '#fbs-timer-pill button:hover{background:rgba(255,219,137,.14)}',
+      // Apple asks for a 44px touch target, but a 44px BUTTON would make the
+      // pill 290px wide on a small phone — and the whole point of the pill is
+      // that it does not obstruct the workout underneath. So the target grows
+      // without the pill growing: an invisible 44x44 box centred on each
+      // button, which is the CSS equivalent of React Native's hitSlop. The
+      // pill itself keeps `touch-action:none` for dragging, and these boxes
+      // sit inside it, so they do not steal the drag.
+      '#fbs-timer-pill button{position:relative}',
+      // Vertically it takes the full 44px; horizontally it grows only into the
+      // 8px gap between buttons, because two 44px-wide boxes on 30px buttons
+      // would OVERLAP and a tap on the right edge of Pause would land on
+      // Reset. Half the gap each way is the most that is safe.
+      '#fbs-timer-pill button::after{content:"";position:absolute;top:50%;left:50%;',
+      'width:calc(100% + 8px);height:44px;transform:translate(-50%,-50%)}',
       '#fbs-timer-pill .col{display:flex;flex-direction:column;align-items:center;line-height:1.05}',
       '#fbs-timer-pill .ph{font-size:9px;font-weight:800;letter-spacing:1px;text-transform:uppercase;opacity:.75;display:none}',
       '#fbs-timer-pill.interval .ph{display:block}',

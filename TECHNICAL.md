@@ -6351,3 +6351,99 @@ Verified in three real windows: two on the same client, one on another. The copy
 propagates for one day and for three (with `+2 días`), "Terminar" clears it
 everywhere, a delete announcement repaints in the same-client window, fires
 correctly when repeated, and is ignored by the window on the other client.
+
+---
+
+## 72. The iPhone problem was one CSS rule, not thirty layouts
+
+A measurement sheet looked cramped on an iPhone Pro Max, which reads like a
+layout bug in that one modal. It was not. Three browser-level rules were hitting
+every screen at once, and fixing them per-modal would have meant editing 317
+inputs and 25 modals by hand and still missing some.
+
+### The one that was actually visible: iOS zooms on a 14px field
+
+**Mobile Safari zooms the whole page when you focus an input whose font-size is
+under 16px.** The app's standard field is `text-sm` — 14px — so every tap on
+every field on an iPhone zoomed the page and left it zoomed and scrolled
+sideways. That is what "spacing issues" looked like from the user's side: not
+one modal drawn wrong, but the layout jumping out from under the thumb.
+
+It is a browser rule, so it gets a browser-level answer: a `max-width: 767px`
+layer in `src/input.css` sets form text to 16px. Desktop is deliberately outside
+the query and is byte-for-byte unchanged.
+
+### The specificity trap inside the fix
+
+The first version of that rule did nothing for `<select>` and `<textarea>`:
+
+```css
+input:not([type="checkbox"])…,   /* 0,5,1 — beats .text-sm */
+select,                          /* 0,0,1 — LOSES to .text-sm */
+textarea { font-size: 16px; }
+```
+
+Each selector in a list carries its **own** specificity. The `input` one won by
+accident, because the chain of `:not([type=…])` attribute selectors piled up
+weight; the bare element selectors lost to a single Tailwind utility class. Both
+now carry `:not([hidden])` purely to clear `.text-sm`. **Against a utility-class
+framework, an element selector in a custom layer is never strong enough.**
+
+### 44px, in both directions
+
+Apple's minimum touch target is 44×44pt. The app's standard input was 38px tall,
+checkbox labels were 20px, and the close "×" on most modals was **13 to 18px
+wide** — width being the half nobody had measured. The same mobile layer sets a
+44px floor on inputs, selects, textareas, buttons and checkbox labels.
+
+`.fbs-inline-btn` opts a button out, for the ones that are really text links
+inside a sentence.
+
+### Where a 44px button would have been the wrong fix
+
+The floating rest-timer pill is the exception that proves the rule. Four 44px
+buttons would make it 290px wide on a 320px phone, and *not obstructing the
+workout* is the entire reason the pill exists. So the target grows and the pill
+does not: an invisible `::after` box on each button, 44px tall and
+`calc(100% + 8px)` wide — the CSS equivalent of React Native's `hitSlop`.
+
+The width is not 44px on purpose. Two 44px-wide boxes over 30px buttons 8px
+apart **overlap**, and a tap on the right edge of Pause would land on Reset.
+Half the gap each way is the most that is safe. Verified by hit-testing each
+button's centre ±18px and confirming no probe lands on a neighbour.
+
+### Bottom sheets and the home indicator
+
+Every modal is `items-end md:items-center` — a bottom sheet on a phone, a centred
+dialog on a laptop. That shared shape is itself the selector:
+
+```css
+@media (max-width: 767px) {
+  .fixed.inset-0.items-end > div { padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px)); }
+  .fixed.inset-0.items-end > div.p-6, …p-7, …p-8 { padding: 1.25rem 1.25rem; }
+}
+```
+
+…so all ~21 sheets are reached without adding a class to each one. Without the
+inset, the last button in a sheet sits under the home indicator. And `p-7` is a
+fine dialog padding on a laptop and a bad one on a phone: 56px off a 375px
+screen before a single field is drawn. Only sheets that asked for generous
+padding are pulled back, so the full-bleed photo viewer keeps its own.
+
+### How it was verified
+
+Server-rendered pages need a login, so the 18 page partials and the measurement
+modal were rendered in iframes against the **real compiled `output.css`**, and
+measured rather than eyeballed: horizontal overflow, every tap target's width
+and height, every form control's computed font-size. Clean at 320, 360, 375,
+390, 414, 430 and 440px. At 768px the counts jump back to the old numbers, which
+is the proof that desktop was left alone.
+
+The audit found one genuine pre-existing overflow: the Biblioteca header's
+segmented control plus "Nuevo programa" need ~370px and ran off the right edge
+below 375px. It now wraps.
+
+**One thing to remember if you touch that row:** the first fix used `flex-1`,
+which made it *worse at every width* — `flex-1` sets `flex-basis: 0`, so the
+item's hypothetical size is zero, the row never wraps, and `min-width: auto`
+then forces it past the edge. `flex-wrap` with natural widths is what wraps.
