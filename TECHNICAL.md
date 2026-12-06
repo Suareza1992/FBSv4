@@ -6448,6 +6448,49 @@ which made it *worse at every width* — `flex-1` sets `flex-basis: 0`, so the
 item's hypothetical size is zero, the row never wraps, and `min-width: auto`
 then forces it past the edge. `flex-wrap` with natural widths is what wraps.
 
+### What the 44px rule broke, and the correction
+
+The blanket `button { min-height: 44px; min-width: 44px }` shipped, and Angel
+found it two days later: the **Activo** badge in the clients table had turned
+into a green coin. The audit above measured *inputs* and tap targets. It never
+measured whether a control still looked like itself.
+
+A badge is a `<button>`:
+
+```html
+<button class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full …">Activo</button>
+```
+
+`min-height` clamps height regardless of specificity, so it beats an explicit
+Tailwind `h-6` as surely as it beats no height at all. Measured with the rule on
+and off:
+
+| Control | Natural | With the blanket rule |
+|---|---|---|
+| Status badge | 53×20 | **53×44** — a coin |
+| Toggle switch (`w-12 h-6`) | 48×24 | **48×44** — a lozenge twice its height |
+| Switch (`h-6 w-11`) | 44×24 | **44×44** |
+| Rest preset pill | 41×30 | **44×44** — a circle |
+| Icon circle (`w-7 h-7`) | 28×28 | **44×44** |
+| Ordinary button | 88×36 | 88×44 ← the only one we wanted |
+
+So five of six controls were damaged to fix the sixth. The correction is one
+`:not()`:
+
+```css
+button:not(.fbs-inline-btn):not(.rounded-full) { min-height: 44px; min-width: 44px; }
+```
+
+`rounded-full` is never a plain button in this app — it is a pill, a switch or
+an icon circle, and all three have a deliberate size. They go back to their
+original sub-44px targets, which is what they had before this layer existed.
+
+**The lesson is about the test, not the rule.** A blanket selector needs a
+before/after measurement of the things it was *not* aimed at. The harness that
+caught it is six controls on a page with the real compiled `output.css`,
+measuring `getBoundingClientRect()` with the declaration injected and removed —
+which also sidesteps viewport emulation that silently fails to apply.
+
 ---
 
 ## 73. Deleting your own account

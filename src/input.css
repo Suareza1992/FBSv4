@@ -205,7 +205,17 @@ select option:disabled { color: rgba(255, 255, 255, 0.4); }
      of the app's modals was a 13-to-18px-wide target. Width matters as much as
      height and was the half nobody had looked at. `.fbs-inline-btn` opts a
      button out, for the ones that are really text links inside a sentence. */
-  button:not(.fbs-inline-btn) {
+  /* `:not(.rounded-full)` is NOT cosmetic — it is the whole correctness of this
+     rule. A rounded-full button is never a plain button in this app; it is a
+     pill, a toggle switch or an icon circle, and every one of them has a
+     deliberate size. Forcing a 44px box onto them:
+         status badge   53x20 -> 53x44   "Activo" became a green coin
+         toggle switch  48x24 -> 48x44   a lozenge twice its design height
+         rest preset    41x30 -> 44x44   a pill became a circle
+     Those controls keep their own size and their original (sub-44px) target,
+     which is what they had before this layer existed. Growing them is not an
+     improvement when it makes the control unrecognisable. */
+  button:not(.fbs-inline-btn):not(.rounded-full) {
     min-height: 44px;
     min-width: 44px;
   }
