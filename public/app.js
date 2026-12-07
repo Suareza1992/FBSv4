@@ -20464,7 +20464,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px" data-rpe-row="${i}">
                             ${Array.from({length:10},(_,k)=>{
                                 const n = k+1;
-                                return `<button type="button" style="aspect-ratio:1" class="ex-rpe-btn rounded-md border text-[11px] font-black leading-none transition ${rpeTone(n, ex.rpe === n)}"
+                                return `<button type="button" class="ex-rpe-btn fbs-scale-btn w-full rounded-md border text-[11px] font-black leading-none transition ${rpeTone(n, ex.rpe === n)}"
                                     data-ex-index="${i}" data-rpe="${n}" title="${rpeLabels[n]}">${n}</button>`;
                             }).join('')}
                         </div>
@@ -20501,7 +20501,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const n = i+1;
             const color = n<=3 ? 'text-green-400 border-green-400/30 hover:bg-green-400/10' : n<=6 ? 'text-yellow-400 border-yellow-400/30 hover:bg-yellow-400/10' : n<=8 ? 'text-orange-400 border-orange-400/30 hover:bg-orange-400/10' : 'text-red-400 border-red-400/30 hover:bg-red-400/10';
             const active = savedRpe === n ? (n<=3?'bg-green-400/20 border-green-400/60':n<=6?'bg-yellow-400/20 border-yellow-400/60':n<=8?'bg-orange-400/20 border-orange-400/60':'bg-red-400/20 border-red-400/60') : '';
-            return `<button class="rpe-btn w-9 h-9 rounded-lg border text-sm font-black transition ${color} ${active}" data-rpe="${n}" title="${rpeLabels[n]}">${n}</button>`;
+            return `<button class="rpe-btn fbs-scale-btn w-full rounded-lg border text-sm font-black transition ${color} ${active}" data-rpe="${n}" title="${rpeLabels[n]}">${n}</button>`;
         }).join('');
 
         // RPE section visible if already complete OR already has an RPE saved
@@ -20579,7 +20579,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 </div>
                                 <span id="rpe-selected-badge" class="text-2xl font-black ${savedRpe ? 'text-[#FFDB89]' : 'text-[#FFDB89]/20'}">${savedRpe ? savedRpe + '/10' : '—'}</span>
                             </div>
-                            <div class="flex gap-1.5 justify-between">
+                            <div style="display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px">
                                 ${rpeButtons}
                             </div>
                             <button id="save-rpe-btn" class="w-full py-2 rounded-xl bg-[#FFDB89]/10 border border-[#FFDB89]/20 text-[#FFDB89] text-sm font-bold hover:bg-[#FFDB89]/20 transition ${savedRpe ? '' : 'opacity-50 cursor-not-allowed'}" ${savedRpe ? '' : 'disabled'}>
@@ -20732,7 +20732,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.querySelectorAll(`[data-rpe-row="${idx}"] .ex-rpe-btn`).forEach(b => {
                     const n = parseInt(b.dataset.rpe);
                     // aspect-ratio lives in the inline style attribute, untouched here
-                    b.className = `ex-rpe-btn rounded-md border text-[11px] font-black leading-none transition ${rpeTone(n, next === n)}`;
+                    b.className = `ex-rpe-btn fbs-scale-btn w-full rounded-md border text-[11px] font-black leading-none transition ${rpeTone(n, next === n)}`;
                 });
                 const lbl = document.querySelector(`[data-rpe-label="${idx}"]`);
                 if (lbl) lbl.textContent = next ? `${next}/10 · ${rpeLabels[next]}` : '';
@@ -20874,7 +20874,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.querySelectorAll('.rpe-btn').forEach(b => {
                     const n = parseInt(b.dataset.rpe);
                     const col = n<=3?'text-green-400 border-green-400/30 hover:bg-green-400/10':n<=6?'text-yellow-400 border-yellow-400/30 hover:bg-yellow-400/10':n<=8?'text-orange-400 border-orange-400/30 hover:bg-orange-400/10':'text-red-400 border-red-400/30 hover:bg-red-400/10';
-                    b.className = `rpe-btn w-9 h-9 rounded-lg border text-sm font-black transition ${col} ${n===selectedRpe?colorActive:''}`;
+                    b.className = `rpe-btn fbs-scale-btn w-full rounded-lg border text-sm font-black transition ${col} ${n===selectedRpe?colorActive:''}`;
                 });
                 document.getElementById('rpe-label-text').textContent = rpeLabels[selectedRpe];
                 document.getElementById('rpe-selected-badge').textContent = selectedRpe + '/10';

@@ -6491,6 +6491,75 @@ caught it is six controls on a page with the real compiled `output.css`,
 measuring `getBoundingClientRect()` with the declaration injected and removed —
 which also sidesteps viewport emulation that silently fails to apply.
 
+### The second thing it broke: a 1-to-10 scale cannot have ten 44px cells
+
+A client reported the RPE rows a week later. Both of them — the per-exercise
+`Esfuerzo (RPE)` grid inside a workout card, and the `RPE — Esfuerzo percibido`
+row in the sticky footer — were running off the screen; the footer row
+side-scrolled, so 9 and 10, the two values a client picks after a genuinely hard
+session, were simply not reachable.
+
+Same cause, same shape of mistake. `git show cd37574^:public/app.js` proves the
+RPE markup is byte-identical before and after that commit. Nothing about the
+rows changed. The arithmetic is just impossible:
+
+    footer row, 375px phone, modal p-4  ->  343px available
+    ten cells at the 44px floor + 9 gaps of 6px  =  494px
+    overflow                                      =  151px
+
+Measured in the harness, the last cell's right edge sat at x=522 on a 375px
+viewport. The per-exercise row was built correctly — an explicit
+`repeat(10, minmax(0,1fr))` grid — and `minmax(0,1fr)` still could not save it,
+because `min-width` on the *item* overflows the track. The footer row had
+survived on flex-shrink alone (`w-9` is a width, not a floor, so the cells used
+to squeeze to ~29px); `min-width` is a floor, so shrinking stopped working.
+
+**The fix: the cell is square at whatever width the row gets.**
+
+| | before the layer | under the 44px floor | now |
+|---|---|---|---|
+| per-exercise cell | 28x28 (`aspect-ratio:1`) | 44x44, 16px overflow | **28x28** |
+| footer cell | 29x36 (`w-9 h-9`) | 44x44, 151px overflow | **31x31** |
+
+The footer cell is *wider* than it was originally designed, because the row's
+gap came down from 6px to 4px to match the per-exercise row — on a square cell
+every pixel taken off the gaps grows it in both directions at once.
+
+A taller cell was tried first (28x40 / 29x44), on the reasoning that width is
+contested but height is free, so the tap target could be clawed back on the one
+axis with room. The measurements were fine and it looked wrong: a row of ten
+lozenges reads as a column of buttons, not as a rating scale. **The proportion
+is part of what makes a 1-to-N scale legible, so it is not spare capacity to
+spend on tap targets.** Reverted to square at Angel's call.
+
+The mechanism is a third `:not()` plus a declaration that states the intent,
+rather than a growing chain of one-off exclusions:
+
+```css
+button:not(.fbs-inline-btn):not(.rounded-full):not(.fbs-scale-btn) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.fbs-scale-btn { aspect-ratio: 1; min-height: 0; }  /* width = the grid track */
+```
+
+`min-height: 0` is not redundant: these are grid items, and it also has to beat
+the 44px floor's sibling rules if a future scale cell is given a height class.
+No cell may carry a fixed height (`h-9`, `h-11`) — that wins over
+`aspect-ratio` and the square is lost.
+
+`.fbs-scale-btn` goes on both RPE buttons **in four places**, not two: each row
+rewrites `className` wholesale when a value is tapped (`app.js` ~20735 and
+~20877), so an escape class present only in the initial render re-breaks the row
+on the first tap. That is the trap to check for in any control whose active
+state is rebuilt by reassigning `className`.
+
+**Why not just remove the boxes,** which was the first instinct: the box *is*
+the selected state. On a 1-to-10 traffic-light scale, 1/2/3 are all the same
+green, so colour alone cannot say which number is chosen — the filled border is
+the only signal. Bare numbers 4px apart are also a worse target than bordered
+cells, not a better one. The boxes were never the bug; the floor was.
+
 ---
 
 ## 73. Deleting your own account

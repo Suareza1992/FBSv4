@@ -215,9 +215,29 @@ select option:disabled { color: rgba(255, 255, 255, 0.4); }
      Those controls keep their own size and their original (sub-44px) target,
      which is what they had before this layer existed. Growing them is not an
      improvement when it makes the control unrecognisable. */
-  button:not(.fbs-inline-btn):not(.rounded-full) {
+  /* `:not(.fbs-scale-btn)` is the same correction for a second shape: a
+     one-of-N rating scale. The RPE rows are ten buttons that must share one
+     phone width, so a 44px floor on each is arithmetically impossible --
+     10x44 + gaps = 476px inside a 319px card. The row either overflowed its
+     card or scrolled sideways, hiding 9 and 10, the two values a client picks
+     after a genuinely hard session. A scale cell opts out of the WIDTH floor
+     and buys the target back on the free axis instead: see .fbs-scale-btn
+     below, which makes each cell tall rather than wide. */
+  button:not(.fbs-inline-btn):not(.rounded-full):not(.fbs-scale-btn) {
     min-height: 44px;
     min-width: 44px;
+  }
+
+  /* One cell of a 1-to-N scale. Width is set by the grid track that holds it
+     (~29px for ten cells on a 375px phone) and the height follows it, so the
+     cell is square at whatever width the row happens to get. A taller cell was
+     tried first to claw back some of the tap target on the one axis that has
+     room; it read as a column of lozenges rather than a rating scale, so the
+     square proportion wins. Declared here rather than as a utility class so a
+     future scale gets the whole behaviour by adding one class. */
+  .fbs-scale-btn {
+    aspect-ratio: 1;
+    min-height: 0;
   }
 
   /* A checkbox's real tap target is its label, and these were 20px tall. The
