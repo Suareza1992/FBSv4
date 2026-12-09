@@ -120,7 +120,15 @@
                     <i class="fas fa-pencil-alt text-sm"></i>
                 </button>
             </div>
-            <p id="builder-client-count" class="text-[#FFDB89]/50 text-sm mt-1">0 Clientes asignados</p>
+            <!-- The description had nowhere to live: the create modal collected it,
+                 the POST threw it away, and no screen ever rendered it. -->
+            <p id="builder-program-desc" class="text-[#FFDB89]/45 text-sm mt-1 max-w-2xl whitespace-pre-line hidden"></p>
+            <div class="flex items-center gap-3 mt-1 flex-wrap">
+                <p id="builder-client-count" class="text-[#FFDB89]/50 text-sm">0 Clientes asignados</p>
+                <button id="edit-program-info-btn" class="text-xs font-bold text-[#FFDB89]/50 hover:text-[#FFDB89] transition flex items-center gap-1.5" title="Editar nombre y descripción del programa">
+                    <i class="fas fa-pen-to-square text-[11px]"></i>Editar información
+                </button>
+            </div>
         </div>
         <div class="flex gap-3 flex-wrap">
             <button id="import-routine-btn" class="px-5 py-2.5 bg-[#2C2C2E] border border-sky-400/40 hover:bg-sky-400/15 text-sky-300 font-bold rounded-xl transition text-sm" title="Pega una rutina en texto (ej: de ChatGPT o Gemini) y conviértela en días del programa">
@@ -150,7 +158,7 @@
 ══════════════════════════════════════════ -->
 <div id="create-program-modal" class="fixed inset-0 bg-black/80 z-50 flex justify-center items-end md:items-center hidden backdrop-blur-sm p-0 md:p-4">
     <div class="bg-[#030303] border border-[#FFDB89]/20 p-8 rounded-t-2xl md:rounded-2xl shadow-2xl w-full max-w-lg" style="max-height:90vh;max-height:90dvh;overflow-y:auto">
-        <h3 class="text-2xl font-bold text-[#FFDB89] mb-6">Crear nuevo programa</h3>
+        <h3 id="program-modal-title" class="text-2xl font-bold text-[#FFDB89] mb-6">Crear nuevo programa</h3>
         <div class="space-y-4">
             <div>
                 <label class="block text-sm font-bold text-[#FFDB89]/60 mb-1">Nombre del programa</label>

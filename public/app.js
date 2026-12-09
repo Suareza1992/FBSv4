@@ -7741,7 +7741,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const btn     = document.getElementById('add-new-item-btn');
         if (activeTabId === 'tab-programas') {
             if (btnText) btnText.textContent = 'Nuevo programa';
-            if (btn) btn.onclick = () => document.getElementById('create-program-modal')?.classList.remove('hidden');
+            if (btn) btn.onclick = () => openProgramModal();
         } else if (activeTabId === 'tab-ejercicios') {
             if (btnText) btnText.textContent = 'Nuevo Ejercicio';
             if (btn) btn.onclick = () => {
@@ -9245,16 +9245,78 @@ document.addEventListener('DOMContentLoaded', () => {
     // 7. PROGRAMS, CALENDAR & BUILDER (MODIFIED SECTION)
     // =============================================================================
 
-    const handleCreateProgram = async () => {
+    // The create modal doubles as the EDIT modal. Null = creating, an id = editing
+    // that program. One dialog, because "the window where I type the name and the
+    // description" is the same thing in both cases and a second near-identical
+    // modal is a second place for the two to drift apart.
+    let programModalEditingId = null;
+
+    const openProgramModal = (prog = null) => {
+        programModalEditingId = prog ? (prog._id || prog.id) : null;
+        const title = document.getElementById('program-modal-title');
+        // The button's own textContent, NOT a nested <span> with an id: the global
+        // click delegation resolves its target with closest('a, button, [id], ...'),
+        // so an id'd child inside the button would win that match and the save
+        // click would never reach handleProgramModalSave.
+        const label = document.getElementById('save-and-add-workouts');
+        const nameI = document.getElementById('program-name-input');
+        const descI = document.getElementById('program-desc-input');
+        if (title) title.textContent = prog ? 'Editar programa' : 'Crear nuevo programa';
+        if (label) label.textContent = prog ? 'Guardar cambios' : 'Guardar y Añadir rutinas';
+        if (nameI) nameI.value = prog ? (prog.name || '') : '';
+        if (descI) descI.value = prog ? (prog.description || '') : '';
+        document.getElementById('create-program-modal')?.classList.remove('hidden');
+        if (nameI) { nameI.focus(); nameI.select(); }
+    };
+
+    const closeProgramModal = () => {
+        programModalEditingId = null;
+        document.getElementById('create-program-modal')?.classList.add('hidden');
+    };
+
+    const handleProgramModalSave = async () => {
         const name = document.getElementById('program-name-input').value.trim();
+        // The description was being read from nowhere: the POST hard-coded "" and
+        // whatever the trainer typed here was discarded on save.
+        const description = (document.getElementById('program-desc-input')?.value || '').trim();
         if(!name) { showToast("Nombre requerido", 'error'); return; }
-        
+
+        // ── Editing an existing program ───────────────────────────────────────
+        if (programModalEditingId) {
+            const id = programModalEditingId;
+            try {
+                const res = await apiFetch(`/api/programs/${id}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ name, description })
+                });
+                if (!res.ok) { showToast('Error al guardar los cambios', 'error'); return; }
+                const updated = await res.json();
+                const idx = programsCache.findIndex(p => (p._id || p.id) == id);
+                if (idx !== -1) {
+                    programsCache[idx].name        = updated.name;
+                    programsCache[idx].description = updated.description;
+                }
+                closeProgramModal();
+                renderProgramsList();
+                // Repaint the builder header if this is the program on screen.
+                if (String(currentProgramId) === String(id) && idx !== -1) {
+                    paintBuilderIdentity(programsCache[idx]);
+                }
+                showToast('✓ Programa actualizado', 'success');
+            } catch(e) {
+                console.error(e);
+                showToast('Error de conexión.', 'error');
+            }
+            return;
+        }
+
+        // ── Creating ──────────────────────────────────────────────────────────
         try {
             const res = await apiFetch('/api/programs', {
                 method: 'POST',
                 body: JSON.stringify({
                     name: name,
-                    description: "",
+                    description: description,
                     weeks: [],
                     clientCount: 0,
                     tags: "Borrador"
@@ -9264,8 +9326,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if(res.ok) {
                 const newProg = await res.json();
                 programsCache.push(newProg);
-                document.getElementById('create-program-modal').classList.add('hidden');
+                closeProgramModal();
                 document.getElementById('program-name-input').value = '';
+                document.getElementById('program-desc-input').value = '';
                 renderProgramsList();
                 openProgramBuilder(newProg._id); // Use MongoDB _id
                 showToast("¡Programa creado!", 'success');
@@ -9291,22 +9354,37 @@ document.addEventListener('DOMContentLoaded', () => {
                 <button class="delete-program-btn absolute top-3 right-3 w-7 h-7 rounded-full bg-red-500/10 border border-red-500/20 text-red-400/50 hover:text-red-400 hover:bg-red-500/20 hover:border-red-500/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-200 z-10" data-id="${progId}" title="Borrar programa">
                     <i class="fas fa-times text-xs pointer-events-none"></i>
                 </button>
-                <div class="pointer-events-none">
+                <div class="pointer-events-none pr-8">
                     <h3 class="font-bold text-lg text-[#FFDB89]">${prog.name}</h3>
                     <span class="text-xs px-2 py-0.5 bg-[#FFDB89]/10 text-[#FFDB89]/70 border border-[#FFDB89]/20 rounded-full">${prog.tags || 'General'}</span>
+                    ${prog.description ? `<p class="text-xs text-[#FFDB89]/40 mt-2 leading-snug line-clamp-2">${escHtml(prog.description)}</p>` : ''}
                 </div>
                 <div class="mt-4 text-xs text-[#FFDB89]/40 pointer-events-none flex items-center gap-2"><i class="fas fa-layer-group text-[8px]"></i><span>${prog.weeks.length} ${prog.weeks.length === 1 ? 'Semana' : 'Semanas'}</span><span class="opacity-40">|</span><i class="fas fa-users text-[8px]"></i><span>${(() => { const n = clientsCache.filter(c => c.program === prog.name && !c.isDeleted).length; return `${n} ${n === 1 ? 'cliente' : 'clientes'}`; })()}</span></div>`;
             container.appendChild(card);
         });
     };
 
-    const renderProgramBuilder = (prog) => {
-        document.getElementById('builder-program-name').textContent = prog.name;
+    // Name, description and client count in the builder header. Split out of
+    // renderProgramBuilder so saving the edit modal can repaint just these three
+    // without rebuilding the whole calendar underneath them.
+    const paintBuilderIdentity = (prog) => {
+        const nameEl = document.getElementById('builder-program-name');
+        if (nameEl) nameEl.textContent = prog.name;
+        const descEl = document.getElementById('builder-program-desc');
+        if (descEl) {
+            // textContent, not innerHTML: this is trainer-authored free text.
+            descEl.textContent = prog.description || '';
+            descEl.classList.toggle('hidden', !(prog.description || '').trim());
+        }
         const countEl = document.getElementById('builder-client-count');
         if (countEl) {
             const n = clientsCache.filter(c => c.program === prog.name && !c.isDeleted).length;
             countEl.textContent = `${n} ${n === 1 ? 'Cliente' : 'Clientes'}`;
         }
+    };
+
+    const renderProgramBuilder = (prog) => {
+        paintBuilderIdentity(prog);
         document.getElementById('calendar-container').innerHTML = '';
         currentWeekCount = 0;
         if (prog.weeks && prog.weeks.length > 0) {
@@ -9372,6 +9450,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const nameEl2   = document.getElementById('builder-program-name');
         if (renameBtn) renameBtn.onclick = startRename;
         if (nameEl2)   nameEl2.onclick   = startRename;
+
+        // Full edit (name + description) through the same modal used to create it.
+        // The inline rename stays: it is the fast path for the common case.
+        const editInfoBtn = document.getElementById('edit-program-info-btn');
+        if (editInfoBtn) editInfoBtn.onclick = () => {
+            const current = programsCache.find(p => (p._id || p.id) == currentProgramId) || prog;
+            openProgramModal(current);
+        };
 
         // Keep copy/paste state visible across re-renders (multi-paste): if a day is
         // on the clipboard, every cell stays in "Pegar" mode and the chip shows.
@@ -14735,9 +14821,9 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (target.classList.contains('program-card')) { openProgramBuilder(target.dataset.id); return; }
-        if (target.id === 'open-create-program-modal') { document.getElementById('create-program-modal').classList.remove('hidden'); return; }
-        if (target.id === 'save-and-add-workouts') { handleCreateProgram(); return; }
-        if (target.id === 'cancel-create-program') { document.getElementById('create-program-modal').classList.add('hidden'); return; }
+        if (target.id === 'open-create-program-modal') { openProgramModal(); return; }
+        if (target.id === 'save-and-add-workouts') { handleProgramModalSave(); return; }
+        if (target.id === 'cancel-create-program') { closeProgramModal(); return; }
         if (target.id === 'back-to-program-list') { document.getElementById('program-builder-view').classList.add('hidden'); document.getElementById('programs-main-view').classList.remove('hidden'); pushAppState({ view: 'module', module: 'programas_content' }); return; }
         if (target.id === 'add-week-btn') { addWeekToCalendar(); return; }
         // ── Import routine from text ──────────────────────────────────────────
@@ -20655,15 +20741,50 @@ document.addEventListener('DOMContentLoaded', () => {
                     const [y, m, d] = h.date.split('-');
                     const months = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
                     const dateLabel = `${parseInt(d)} ${months[parseInt(m)-1]}`;
+                    // The whole chip is the button. Tapping it copies last time's
+                    // log into the textarea as a starting point. "Reutilizar" is
+                    // printed, not hover-only: on a phone there is no hover, and an
+                    // affordance nobody can see is not an affordance.
                     chip.innerHTML = `
-                        <div class="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#FFDB89]/5 border border-[#FFDB89]/10">
-                            <i class="fas fa-history text-[#FFDB89]/30 text-[10px] mt-0.5 shrink-0"></i>
-                            <div class="min-w-0">
-                                <span class="text-[10px] font-bold text-[#FFDB89]/35 uppercase tracking-wide">Última vez · ${dateLabel}</span>
+                        <button type="button" class="ex-history-reuse group w-full flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#FFDB89]/5 border border-[#FFDB89]/10 text-left transition hover:bg-[#FFDB89]/10 hover:border-[#FFDB89]/30 active:scale-[0.99]"
+                                title="Reutilizar este registro como plantilla">
+                            <i class="fas fa-history text-[#FFDB89]/30 group-hover:text-[#FFDB89]/70 text-[10px] mt-0.5 shrink-0 transition-colors"></i>
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-[10px] font-bold text-[#FFDB89]/35 uppercase tracking-wide">Última vez · ${dateLabel}</span>
+                                    <span class="text-[9px] font-bold text-[#FFDB89]/45 group-hover:text-[#FFDB89]/90 uppercase tracking-wide shrink-0 transition-colors">
+                                        <i class="fas fa-rotate-left text-[8px] mr-0.5"></i>Reutilizar
+                                    </span>
+                                </div>
                                 <p class="text-xs text-[#FFDB89]/55 leading-snug mt-0.5 break-words">${escHtml(h.results)}</p>
                             </div>
-                        </div>`;
+                        </button>`;
                     chip.classList.remove('hidden');
+
+                    chip.querySelector('.ex-history-reuse')?.addEventListener('click', async () => {
+                        const ta = document.querySelector(`.client-result-input[data-ex-index="${i}"]`);
+                        if (!ta) return;
+                        const prev = h.results.trim();
+                        if (ta.value.trim() === prev) {
+                            showToast('Ya tienes ese registro escrito.', 'info');
+                            ta.focus();
+                            return;
+                        }
+                        // Overwriting something the client typed is destructive and
+                        // undo-less, so it asks. An empty box just fills.
+                        if (ta.value.trim() && !(await window.showConfirm(
+                                `Vas a reemplazar lo que escribiste con tu registro del ${dateLabel}. ¿Seguro?`,
+                                { confirmLabel: 'Reemplazar', cancelLabel: 'Cancelar', danger: true }))) return;
+                        ta.value = prev;
+                        // Reuse the typing pipeline verbatim. Auto-resize, the save
+                        // chip, markDirty and the debounced save all hang off this one
+                        // event, so a prefill saves exactly like a keystroke and can
+                        // never drift from it as that pipeline changes.
+                        ta.dispatchEvent(new Event('input', { bubbles: true }));
+                        ta.focus();
+                        ta.setSelectionRange(ta.value.length, ta.value.length);
+                        showToast('Registro copiado. Edítalo y se guarda solo.', 'success');
+                    });
                 });
             } catch (_) { /* non-blocking — history is optional */ }
         })();

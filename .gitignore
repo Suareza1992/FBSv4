@@ -5,3 +5,4 @@ __pycache__/
 .claude/
 .claire/
 seed-test-client.js
+backups/

@@ -24,7 +24,7 @@ const RULES = [
   [/kegel|pelvic floor|suelo p[eé]lvico/,                                                   ['Suelo pélvico', 'Core']],
 
   // ── Legs ──────────────────────────────────────────────────────────────────
-  [/leg curl|hamstring|romanian deadlift|rdl|good morning|nordic/,                          ['Femorales', 'Piernas']],
+  [/leg curl|hamstring|romanian deadlift|rdl|good ?mornings?|nordic/,                          ['Femorales', 'Piernas']],
   [/squat|leg press|leg extension|lunge|step[- ]?up|split squat|sissy|hack/,                ['Quadriceps', 'Piernas']],
   [/hip thrust|glute|bridge|kickback|hip extension/,                                        ['Glúteos', 'Cadera']],
   [/adduction|adductor|inner thigh/,                                                        ['Aductores', 'Piernas']],
@@ -50,16 +50,50 @@ const RULES = [
 
   // ── Arms ──────────────────────────────────────────────────────────────────
   [/(?<!leg )(?<!nordic )(?<!wrist )curl/,                                                  ['Biceps']],
-  [/tricep|skull ?crusher|pushdown|push ?down|overhead extension|kickback|\bdips?\b|guillotine/, ['Triceps', 'Empuje']],
+  [/tricep|skull ?crusher|pushdown|push ?down|overhead extension|\bdips?\b|guillotine/, ['Triceps', 'Empuje']],
   [/wrist|forearm|reverse curl|hammer curl/,                                                ['Antebrazos']],
   [/grip (strength|work|trainer)|farmer|dead hang/,                                         ['Agarre', 'Antebrazos']],
 
   [/step[- ]?down/,                                                                         ['Quadriceps', 'Piernas']],
   [/hip raise|pull through/,                                                                ['Glúteos', 'Cadera']],
-  [/leg swing|pigeon pose|cat cow|massage gun|a[- ]?skip/,                                  ['Movilidad']],
+  [/leg swing|pigeon'?s? pose|cat[- ]?cow|massage gun|a[- ]?skip/,                                  ['Movilidad']],
   [/thruster|man maker|push press/,                                                         ['Hombros', 'Empuje']],
   [/pogo|toe tap|jump|shuffle|skip/,                                                        ['HIIT', 'Cardio']],
   [/windshield/,                                                                            ['Oblicuos']],
+
+  // ── Added 2026-12-08 ──────────────────────────────────────────────────────
+  // The 39 movements no earlier rule reached. Every one of these was sitting on
+  // the "General" placeholder, which the swap route discards -- so a client who
+  // couldn't do one of them got "Ese ejercicio no trabaja el mismo grupo
+  // muscular" and no substitutes at all. Tags are deliberately broad: the point
+  // is to offer alternatives, not to be anatomically exhaustive.
+  [/hip airplane/,                                        ['Glúteos', 'Cadera', 'Movilidad']],
+  [/\bcarry\b|carries|suitcase|briefcase/,                ['Agarre', 'Antebrazos', 'Core']],
+  [/dragon flag/,                                         ['Abdomen', 'Core']],
+  [/floor press/,                                         ['Pecho', 'Empuje']],
+  [/prone y|prone t|prone w|y[- ]?t[- ]?w raise/,         ['Hombros', 'Espalda']],
+  [/prone (cobra|swimmer)/,                               ['Espalda Baja', 'Espalda']],
+  [/swimmer'?s? press/,                                   ['Hombros']],
+  [/shoulder tap/,                                        ['Abdomen', 'Core', 'Hombros']],
+  [/arm circle/,                                          ['Hombros', 'Movilidad', 'Calentamientos']],
+  [/power bound|skater bound|speed skater|heisman/,       ['HIIT', 'Cardio', 'Piernas']],
+  [/\bclean\b|\bsnatch\b/,                                ['Hombros', 'Espalda', 'Piernas']],
+  [/frog pump/,                                           ['Glúteos', 'Cadera']],
+  [/reverse hyper/,                                       ['Glúteos', 'Espalda Baja', 'Femorales']],
+  [/high[- ]?knee/,                                       ['Cardio', 'HIIT']],
+  [/torso twist/,                                         ['Oblicuos', 'Core', 'Movilidad']],
+  [/sliding pike|pike[- ]?up/,                            ['Abdomen', 'Core']],
+  [/terminal knee extension|\btke\b/,                     ['Quadriceps', 'Piernas']],
+  [/wall sit/,                                            ['Quadriceps', 'Piernas']],
+  [/pallof/,                                              ['Abdomen', 'Core', 'Oblicuos']],
+  [/kickstand/,                                           ['Femorales', 'Glúteos', 'Cadera']],
+  [/inchworm/,                                            ['Core', 'Movilidad', 'Calentamientos']],
+  [/floor wiper/,                                         ['Abdomen', 'Core', 'Oblicuos']],
+  [/bear crawl/,                                          ['Abdomen', 'Core', 'Hombros']],
+  // Two that matched only a modality rule and so would have offered a client
+  // every stretch in the library as a substitute. Give them a body part too.
+  [/pigeon'?s? pose/,                                     ['Cadera']],
+  [/\bql\b|quadratus/,                                    ['Espalda Baja', 'Espalda']],
 
   // ── Modality ──────────────────────────────────────────────────────────────
   [/treadmill|threadmill|run\b|running|jog|bike|cycling|elliptical|erg\b|(?<!walking )\bwalk\b|stair|cardio/, ['Cardio']],

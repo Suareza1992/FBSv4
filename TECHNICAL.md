@@ -1478,6 +1478,42 @@ filtered out as a placeholder rather than a muscle. Two exercises are
 "alternatives" when they share **at least one** tag; results sort by tags in
 common, then alphabetically.
 
+### The placeholder tag silently disabled swapping for 141 exercises
+
+Filtering `"General"` out has a consequence that is easy to miss: an exercise
+whose only tag *is* `"General"` has no real tags at all, so `fromTags` comes
+back empty, nothing can share a tag with it, and the route answers **422 "Ese
+ejercicio no trabaja el mismo grupo muscular."** Not "no alternatives found" —
+the swap is refused outright. The same exercise is also invisible as a
+*destination* for every other swap.
+
+On 2026-12-08 that was **141 of 375 exercises**, 38% of the library. A client
+prescribed any of them had no substitutes whatsoever, which reads as the swap
+button being broken rather than as a missing tag.
+
+Fixed by extending `scripts/tag-exercises.mjs` until it matched all 141 (it
+reached 102; the remaining 39 needed new rules) and applying it. The script only
+touches exercises whose tags are `[]` or `["General"]`, so hand-tagging is never
+overwritten, and it is safe to re-run.
+
+Three of the pre-existing rules were also wrong:
+
+- `kickback` sat in **both** the glute rule and the tricep rule, so the
+  library's only kickback — `Single Leg Cable Kickbacks`, a glute movement —
+  came out tagged `Triceps`, and would have offered a client a tricep press as
+  a substitute for a glute exercise. Removed from the tricep rule; a real
+  tricep kickback still matches via `tricep`.
+- `cat cow`, `pigeon pose` and `good morning` missed purely on punctuation —
+  the library writes `Cat-Cow`, `Pigeon's Pose`, `Goodmornings`.
+
+**Verify with the route's own rule, not by eye.** Recompute `realTags` exactly
+as the route does and count, for every exercise, how many others share a tag.
+After the fix: zero exercises with no tags, zero with fewer than 9 substitutes,
+357 of 375 with 16 or more. Before: 141 with zero.
+
+**When adding exercises, tag them.** An untagged exercise is not a cosmetic
+gap — it is a dead swap button for whoever gets prescribed it.
+
 The logic is deliberately duplicated, not shared, because the two runtimes cannot
 import each other:
 
@@ -1782,6 +1818,37 @@ frame cap, and a reason to exist on mobile.
 
 ## 21. Exercise videos are bound to the exercise NAME
 
+### Auditing which videos a client can actually watch
+
+A non-empty `videoUrl` does not mean there is a video. On 2026-12-08 all 375
+exercises had one, yet four were unwatchable. The app plays these in an
+**iframe embed**, so a dead or private link shows the client an error box —
+which is indistinguishable from having no video at all.
+
+`scripts/check-exercise-videos.mjs` classifies the whole library:
+
+- **MISSING** — `videoUrl` blank.
+- **BAD_ID** — a value is there but no YouTube id can be parsed from it. One
+  exercise had the *exercise name* pasted into the video field.
+- **DEAD** — the id parses but YouTube won't serve it. Checked against the
+  public oEmbed endpoint (no API key); 371 of 374 returned 200.
+
+**Do not "verify" an embed by loading `youtube.com/embed/<id>` in a headless
+browser.** It returns *Error 153* for every video, working ones included,
+because of the missing referrer — a control video proved the test worthless.
+The discriminating check is the watch page's `playabilityStatus`: a healthy
+video has a real `<title>` and `playableInEmbed: true`, a private one reports
+`LOGIN_REQUIRED`, and a deleted one `ERROR`.
+
+`scripts/prune-videoless-exercises.mjs --from <report.json>` deletes them, dry
+run by default, and **refuses to run with `--apply` unless `--backup <file>`
+is also given**. It prints the blast radius first, which is the number that
+matters: deleting a library row does not blank anyone's calendar (ClientWorkout
+stores name and videoUrl **by value** on the slot), but it does permanently
+disable the **swap button** for every client holding that slot, because the
+swap route looks the original up in the library and 422s when it is gone.
+
+
 **The bug (fixed 2026-09-21).** In the program builder, type "Machine Abductions", pick it from
 autocomplete — its library video attaches to the row. Change your mind and switch to a different
 exercise, and the *previous* exercise's video URL stayed on the row.
@@ -1857,6 +1924,51 @@ when the *URL* matched a different exercise — the genuinely destructive case h
 `syncItemVideoToName` (near `findExerciseInLibrary`), the `.exercise-name-input` `input` handler,
 both autocomplete pick handlers, `updateRoutineWarmupItem` / `updateRoutineCooldownItem`, the video
 modal's apply paths, and `checkVideoDuplicate`.
+
+### The prune, and what a prune cannot reach (2026-12-08)
+
+Angel's rule: **no video attached = removed from the exercise library.** The literal test found
+nothing — all 375 rows had a non-empty `videoUrl`. The *useful* test is whether the link plays,
+because the app renders these in an **iframe embed**, so a dead link shows the client an error box,
+which is worse than no video at all. `scripts/check-exercise-videos.mjs` checked all 374 YouTube
+links against the public oEmbed endpoint and found four bad ones; `scripts/prune-videoless-exercises.mjs --apply`
+removed them. Library: 375 → 371.
+
+| Removed | Defect | Surviving twin |
+|---|---|---|
+| Dumbbell Wide Grip Chest Supported Row | the *exercise name* was pasted into the video field | Wide Grip Chest Supported Row |
+| Single Leg Dumbbell Deadlifts | video is private (`LOGIN_REQUIRED`) | Single Leg Dumbbell Romanian Deadlifts |
+| Single Leg Romanian Deadlift | same private video | Single Leg Dumbbell Romanian Deadlifts |
+| Weighted Swiss Ball Crunches | video deleted (`ERROR`) | *none — no swiss-ball movement survived* |
+
+Three of the four were **duplicates of an exercise that already had a working video**, which is
+also how they came to be broken: the duplicate was created by hand and the video field was filled
+in carelessly. That is the shape to expect from a library maintained through a UI.
+
+**The part that surprised me: deleting the library row fixes nothing a client can see.** Both
+consumers store the exercise **by value**, not by reference:
+
+```
+ClientWorkout.exercises[] -> { name, videoUrl, ... }
+Program.weeks[].days{}[]  -> { name, video,    ... }
+```
+
+So after the prune the library was clean while **9 client slots still rendered the dead embed** and
+**7 program templates were still set to stamp that dead link onto every new client assigned to
+them.** A prune is not a repair. `scripts/repair-dead-video-slots.mjs` rewrites those copies to the
+surviving twin — dry run by default, and `--apply` refuses to run without `--backup`. It resolves
+every target against the live library first and aborts if a target is missing or has no usable
+video, so a typo in its map cannot recreate the bug it exists to fix.
+
+> **Lesson: denormalised copies do not participate in a delete.** Storing by value is the right
+> call here — a client's logged history must not change because the library changed underneath it —
+> but it means "remove it from the library" and "stop showing it to people" are two different jobs,
+> and only the second one is what anybody actually asked for. Whenever a field is copied rather
+> than joined, a cleanup needs a second pass over every copy, and the copies are where the user-visible
+> damage lives.
+
+The one thing the prune *did* cost: the swap route looks the original up in the library and returns
+422 when it is gone, so until the copies are repaired those slots have a dead ⇄ button. See §18.
 
 ---
 
@@ -6765,3 +6877,161 @@ multi-week routine into the real modal, Analizar, check the preview routes to
 `Sem 5 · Día 5`, click Importar, then read the program document back and confirm
 five weeks exist, weeks 3 and 4 are created empty as padding, the rest day has
 `isRest: true` and zero exercises, and no exercise anywhere is called "Format".
+
+---
+
+## 75. Last time's log, as a starting point
+
+The "Última vez · 24 nov" chip under each exercise already showed what the client
+logged the previous time they did that movement. It was read-only, which left the
+client looking at the exact text they were about to retype by hand into the box
+directly below it. Angel's ask: make it tappable, so it fills the box as a template
+to edit.
+
+### The scoping was already right, and it is the whole feature
+
+The requirement is that the history is **per client and per exercise**, spanning
+every program that client has ever been on — client A must never see client B's log.
+`GET /api/exercise-history/:clientId` already does exactly that:
+
+```js
+if (!assertOwnership(req, res, req.params.clientId)) return;   // a client may only ask about themselves
+const workout = await ClientWorkout.findOne({
+    clientId,                                                  // scoped to the person
+    date: { $lt: before },                                     // strictly earlier days
+    exercises: { $elemMatch: { name: { $regex: /^<name>$/i }, results: { $not: /^\s*$/ } } }
+}).sort({ date: -1 }).lean();
+```
+
+Keyed on `(clientId, exercise name)`, not on the program or the workout, so it
+follows the movement across years of programs. `assertOwnership` 403s a client who
+asks about anyone else. No server change was needed — the feature was one click
+handler away from already existing.
+
+### Reuse the typing pipeline, don't reimplement it
+
+The web prefill does **not** set `clientExercises[i].results` and call the save
+itself. It assigns the textarea's value and dispatches the event:
+
+```js
+ta.value = prev;
+ta.dispatchEvent(new Event('input', { bubbles: true }));
+```
+
+Auto-resize, the per-card save chip (§70), `markDirty` and the 800 ms debounced
+PATCH all hang off that one listener. Dispatching it means a prefill saves *exactly*
+like a keystroke, and cannot drift from the typing path as that path changes. A
+second code path that merely looks equivalent today is a bug with a delay on it.
+
+On mobile the same idea needed a different shape, because `onChange` only sets React
+state and `onBlur` commits — and a tap is not a blur. So `saveResult` gained an
+explicit override:
+
+```ts
+const saveResult = async (idx: number, override?: string) => { ... results: override ?? localResults[idx] ?? '' ... }
+```
+
+**Why the override is not optional:** the reuse handler calls `setLocalResults` and
+`saveResult` in the same tick. React has not applied the state update yet, so reading
+`localResults[idx]` there would persist the text the client had *before* the tap.
+Silently, and only on this path.
+
+### The rest of it
+
+- **Overwrite asks, empty just fills.** Replacing text the client typed is
+  destructive and has no undo, so it goes through `showConfirm` on web and
+  `Alert.alert` with `style: 'destructive'` on mobile. An empty box fills with no
+  friction. Tapping when the box already holds that exact text does nothing.
+- **"Reutilizar" is printed, not hover-only.** A phone has no hover. An affordance
+  that only appears on `:hover` does not exist for most of the people using this.
+- **The chip moved on mobile.** It used to be the last thing in the card, *below*
+  the RPE row — a control that writes into a field above itself. It now sits directly
+  above the box it fills, which is where the web chip already was. Per the design
+  guide, web and mobile land together.
+- **Dates are formatted by hand**, `'2026-09-03' → '3 sep'`. Not
+  `toLocaleDateString`: `new Date('2026-09-03')` parses as UTC midnight and renders
+  as 2 sep for anyone west of Greenwich, which is every client this app has.
+
+**Files:** `public/app.js` (the `ex-history-chip` population block inside
+`showClientWorkoutDetail`), `app/(app)/(tabs)/hoy.tsx` (`reuseHistory`, `saveResult`,
+`ExCard`), `server.js` §`/api/exercise-history/:clientId` — read, unchanged.
+
+---
+
+## 76. The program's description had nowhere to live
+
+Angel asked to be able to edit a program's name and description — "the window
+where I type the program's name and description" — after creation, not only
+during it.
+
+### What was actually broken
+
+That window already collected a description. Nothing ever did anything with it:
+
+```js
+body: JSON.stringify({ name: name, description: "", ... })   // the textarea was never read
+```
+
+`handleCreateProgram` hard-coded `description: ""`. The schema has the field, the
+`PUT /api/programs/:id` route already assigns it, and **no screen in the product
+rendered it** — so a trainer could type a paragraph into that box, press save, and
+it was gone with no error and nowhere to notice. The mobile app had the same POST
+with the same hard-coded `''`, and not even a field to type into.
+
+So "let me edit it" was really three things: save it, show it, and allow changing
+it afterwards.
+
+### One modal, two modes
+
+The create modal became the edit modal, keyed on a single module-level variable:
+
+```js
+let programModalEditingId = null;         // null = creating, an id = editing that program
+```
+
+`openProgramModal(prog)` sets the title, the save button's label and both field
+values; `openProgramModal()` with no argument resets all of it. A second
+near-identical dialog was rejected: it is the same two fields either way, and two
+copies is two places for them to drift.
+
+**The failure mode to guard is a stale `programModalEditingId`** — leaving it set
+after an edit would turn the next *Crear programa* into a silent overwrite of the
+program edited before it. Both close paths (`closeProgramModal`, and opening in
+create mode) clear it, and that specific sequence — edit, cancel, create — is
+worth re-testing by hand after any change here.
+
+### A `<span>` with an id inside a button is a dead click
+
+The first version put the button's label in `<span id="program-modal-save-label">`
+so the text could be swapped. The save button stopped working. The global click
+delegation resolves its target with:
+
+```js
+const target = e.target.closest('a, button, [id], .program-card, ...);
+```
+
+`[id]` matches the span, which is *closer* than the button, so `target.id` was
+`program-modal-save-label` and never `save-and-add-workouts`. The label is now set
+on the button's own `textContent`.
+
+> **Lesson: with `closest()`-based delegation, giving a child an id silently
+> reroutes the parent's clicks.** The handler does not throw, nothing logs — the
+> button just stops doing anything. Any delegation list containing a bare
+> attribute selector like `[id]` makes every id'd descendant a potential
+> interceptor.
+
+### Renaming still has a legacy edge (not introduced here)
+
+`client.program` stores the program **name** as a string. The modern link is
+`assignedProgram.programId`, and `server.js:7738` only falls back to the name when
+there is no id. On production today: **16 of 19 active clients are linked by id, 3
+by name only** — a rename orphans those three. The builder's client *count* also
+matches on name alone, so it reads 0 for everyone right after a rename until the
+page reloads. Both predate this change (the inline rename has always done it), but
+a dedicated "Editar información" button makes renaming something trainers will
+actually do.
+
+**Files:** `public/app.js` (`openProgramModal` / `closeProgramModal` /
+`handleProgramModalSave` / `paintBuilderIdentity`, the card in `renderProgramsList`,
+the delegation block), `public/programas_content.html` (modal title id, builder
+header), `app/(app)/programas.tsx` in the mobile repo.
