@@ -7,6 +7,9 @@ the bottom under "Why not in this build".
 Everything below is grounded in what the code actually does today — read
 "What already exists" before planning any of it, because a surprising amount is built.
 
+A third deferred feature lives in `docs/ROADMAP-client-transfer.md`: moving a client
+from one trainer to another by request. It is ordered **after** both of these.
+
 ---
 
 ## 1. Payment enforcement — lock the account when the invoice goes unpaid
