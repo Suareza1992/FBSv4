@@ -7035,3 +7035,102 @@ actually do.
 `handleProgramModalSave` / `paintBuilderIdentity`, the card in `renderProgramsList`,
 the delegation block), `public/programas_content.html` (modal title id, builder
 header), `app/(app)/programas.tsx` in the mobile repo.
+
+---
+
+## 77. The objective that would not stay chosen
+
+**The report.** On `#/client_nutricion`, in *Macros Recomendados*: "it doesn't matter
+how many times I click on an objective, the next time I log in it defaults to maintain
+calories."
+
+Every pill press worked. The calories changed, the grams changed, the toast said
+*Metas aplicadas*. Reload, and **Mantener** was lit again.
+
+### Where the choice was being dropped
+
+The card restores its selection on render, and always had:
+
+```js
+const initGoal = ms.goal || 'maintain';     // public/app.js, renderMacroCalculator
+```
+
+So the read side was never the problem — `macroSettings.goal` is exactly what paints
+the pill. The problem was that nothing ever wrote it. The client's *Aplicar metas*
+handler sent three numbers:
+
+```js
+body: JSON.stringify({ macroGoals: { goalProtein, goalCarbs, goalFat } })
+```
+
+and the server took them with a comment explaining itself:
+
+> Allow clients to persist their own macro gram goals **without overwriting the
+> trainer-computed ratios / calorie target / goal type**.
+
+That was a deliberate decision, not an oversight: a client should not be able to
+stomp on what their trainer computed. The trouble is that **`goal` is not a value,
+it is the selection** — refusing to store it does not protect anything, it just
+guarantees the control forgets what you pressed. The grams were saved, the pill that
+produced them was not, and `|| 'maintain'` filled in the blank every time.
+
+Three things had to change together, or the fix is invisible:
+
+| Layer | Was | Now |
+|---|---|---|
+| `renderMacroCalculator` | `onApply({ targetCal, goalProtein, goalFat, goalCarbs })` | also passes `goal` + the three ratios |
+| Both client handlers | sent `macroGoals` only | send `macroGoals` **and** `macroSettings` |
+| `PUT /api/me` | ignored `macroSettings` entirely | accepts it, field by field, validated |
+
+### A second bug fell out of the same line
+
+`PUT /api/me` ignoring `macroSettings` was not only a client-side problem. A **trainer
+looking at their own** macro card hits the same route:
+
+```js
+const url = clientId ? `/api/clients/${clientId}` : '/api/me';
+```
+
+With `clientId` null — the trainer's own nutrition — the save button sent a complete,
+correct `macroSettings` object to a route that silently discarded it and returned 200.
+The same forgetting, on the other side of the app, reported by the same sentence:
+*"If a client/trainer chooses..."*. One server fix covers both.
+
+### Why validation here is rebuilt, not trusted
+
+This is now user-supplied data that is stored and served back, so it is reassembled
+key by key, and **an out-of-range value is dropped rather than clamped** — a bad
+payload leaves the stored setting alone instead of inventing a plausible one:
+
+- `goal` must be one of the five literals. `"cut9999"` is ignored.
+- The three ratios are accepted **only as a complete, coherent set** summing to 1
+  (±0.02). A lone `proteinRatio` would quietly break the invariant every gram target
+  is computed from, so a partial set is refused rather than merged.
+- `targetCal` must land in 800–10,000; the gram goals in their own sane ranges.
+
+Verified against a throwaway local `mongod`, never production: a bogus goal, ratios of
+0.9/0.9/0.9 and a `targetCal` of 999,999 each returned 200 and changed nothing, while
+a valid switch to `bulk250` with 35/25/40 persisted intact.
+
+### The mobile half
+
+The phone had no objective picker at all — `progreso.tsx` showed the goal as a
+**read-only badge**, so the only way to change it was the web dashboard. Five pills now
+sit under *Macros Recomendados*, writing the same `macroSettings` through the same
+route.
+
+Two details worth keeping:
+
+- **Maintenance is recomputed from the latest evaluation** with `maintenanceFrom()`,
+  the same helper the web card uses, so the two cannot disagree about what "−500"
+  means. With no evaluation on file it is backed out of the stored target instead
+  (`targetCal − DAILY_DELTA[goal]`), and if even that is impossible the tap is refused
+  with an explanation rather than saving a goal whose calories never move.
+- **The existing ratios are read and reused**, not reset to 40/30/30. A client whose
+  trainer set 35/25/40 keeps that split when they change objective — only the calorie
+  delta moves. Confirmed on the device: tapping `+250` on a 35/25/40 profile stored
+  `{goal: 'bulk250', 0.35/0.25/0.4, targetCal: 2696}`.
+
+The pills are sized to fit one row on a 375 pt phone: `Mantener` is far wider than the
+four numeric labels, and at the first pass the row wrapped 4 + 1, stranding `+500`
+stretched across a line of its own.

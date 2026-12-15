@@ -4672,7 +4672,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 const goalCarbs   = Math.round(targetCal * carbRatio / 4);
                 const btn         = $('mc-apply-btn');
                 if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...'; }
-                await onApply({ targetCal, goalProtein, goalFat, goalCarbs });
+                // `goal` and the ratios travel with the grams: without them the save
+                // cannot restore the selected pill, which is the whole point of the
+                // control. Every caller persists the full set.
+                await onApply({ targetCal, goalProtein, goalFat, goalCarbs,
+                                goal: currentGoal, proteinRatio: proRatio, fatRatio, carbRatio });
                 if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-check-circle"></i> Aplicar metas'; }
             });
         }
@@ -15977,11 +15981,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     const me    = meRes.ok ? await meRes.json() : {};
                     const latest = measurements[measurements.length - 1];
                     if (latest && (latest.weight || latest.bodyFat)) {
-                        const applyMacrosFromMetrics = async ({ targetCal, goalProtein, goalFat, goalCarbs }) => {
+                        const applyMacrosFromMetrics = async ({ targetCal, goalProtein, goalFat, goalCarbs,
+                                                               goal, proteinRatio, fatRatio, carbRatio }) => {
                             try {
+                                // Same full-setting save as the Nutricion tab's card: the
+                                // two mount points must agree, or applying from one would
+                                // quietly undo the objective chosen in the other.
                                 const r = await apiFetch('/api/me', {
                                     method: 'PUT',
-                                    body: JSON.stringify({ macroGoals: { goalProtein, goalCarbs, goalFat } })
+                                    body: JSON.stringify({
+                                        macroGoals:    { goalProtein, goalCarbs, goalFat },
+                                        macroSettings: { goal, proteinRatio, fatRatio, carbRatio,
+                                                         targetCal, goalProtein, goalCarbs, goalFat }
+                                    })
                                 });
                                 if (!r.ok) throw new Error();
                                 showToast(`✓ Metas aplicadas: ${goalProtein}g prot · ${goalCarbs}g carbs · ${goalFat}g grasas`, 'success');
@@ -16233,11 +16245,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 const me           = meRes.ok   ? await meRes.json()   : {};
                 const latest       = measurements.length ? measurements[measurements.length - 1] : null;
                 // onApply: client applies recommended macros directly to their nutrition goals
-                const applyMacrosToGoals = async ({ targetCal, goalProtein, goalFat, goalCarbs }) => {
+                const applyMacrosToGoals = async ({ targetCal, goalProtein, goalFat, goalCarbs,
+                                                   goal, proteinRatio, fatRatio, carbRatio }) => {
                     try {
+                        // Persist the whole setting, not just the grams. `goal` is what
+                        // paints the selected objective pill on the next load, and the
+                        // ratios are what the grams were derived from -- saving grams
+                        // alone left the card reverting to "Mantener" every time.
                         const r = await apiFetch('/api/me', {
                             method: 'PUT',
-                            body: JSON.stringify({ macroGoals: { goalProtein, goalCarbs, goalFat } })
+                            body: JSON.stringify({
+                                macroGoals:    { goalProtein, goalCarbs, goalFat },
+                                macroSettings: { goal, proteinRatio, fatRatio, carbRatio,
+                                                 targetCal, goalProtein, goalCarbs, goalFat }
+                            })
                         });
                         if (!r.ok) throw new Error();
                         // Sync the Nutrición goal inputs if visible

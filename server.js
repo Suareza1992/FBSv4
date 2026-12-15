@@ -2113,6 +2113,38 @@ app.put('/api/me', authenticateToken, async (req, res) => {
             if (mg.goalCarbs   !== undefined) updates['macroSettings.goalCarbs']   = Number(mg.goalCarbs);
             if (mg.goalFat     !== undefined) updates['macroSettings.goalFat']     = Number(mg.goalFat);
         }
+        // The chosen objective (mantener / deficit / superavit) and the ratios behind
+        // it. This used to be refused here so a client could not overwrite what their
+        // trainer had computed -- but the pill they pressed then never came back after
+        // a reload, because `goal` is exactly what paints the selected pill. Whoever
+        // presses "Aplicar metas" owns the choice; the trainer can always re-apply from
+        // the client's own card, which writes through /api/clients/:id.
+        //
+        // Rebuilt field by field rather than trusted: this is user-supplied data that
+        // gets stored and served back. An out-of-range value is dropped, not clamped,
+        // so a bad payload leaves the stored setting alone instead of inventing one.
+        if (req.body.macroSettings) {
+            const GOALS = ['maintain', 'cut250', 'cut500', 'bulk250', 'bulk500'];
+            const msIn  = req.body.macroSettings;
+            if (typeof msIn.goal === 'string' && GOALS.includes(msIn.goal)) {
+                updates['macroSettings.goal'] = msIn.goal;
+            }
+            // Ratios are fractions (0.4), not percentages. Accept them only as a
+            // complete, coherent set -- a lone proteinRatio would silently stop the
+            // three summing to 1 and every gram target computed from them would drift.
+            const r = ['proteinRatio', 'fatRatio', 'carbRatio'].map(k => Number(msIn[k]));
+            if (r.every(n => isFinite(n) && n >= 0 && n <= 1) && Math.abs(r[0] + r[1] + r[2] - 1) < 0.02) {
+                updates['macroSettings.proteinRatio'] = r[0];
+                updates['macroSettings.fatRatio']     = r[1];
+                updates['macroSettings.carbRatio']    = r[2];
+            }
+            const tc = Number(msIn.targetCal);
+            if (isFinite(tc) && tc >= 800 && tc <= 10000) updates['macroSettings.targetCal'] = Math.round(tc);
+            for (const [k, lo, hi] of [['goalProtein', 0, 1000], ['goalCarbs', 0, 2000], ['goalFat', 0, 1000]]) {
+                const v = Number(msIn[k]);
+                if (isFinite(v) && v >= lo && v <= hi) updates['macroSettings.' + k] = Math.round(v);
+            }
+        }
         // Interval presets. This is user-supplied data that gets stored and served
         // back, so it is rebuilt field by field rather than trusted: a bounded
         // number of presets, a bounded name, and every duration coerced to a
