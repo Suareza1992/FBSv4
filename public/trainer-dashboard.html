@@ -68,6 +68,12 @@
           <a href="#/nutricion" class="nav-link-item flex items-center gap-4 p-3 rounded-xl text-[#FFDB89] dark:text-[#FFDB89] transition-all group/item">
             <i class="fas fa-bowl-food w-6 text-center text-lg transition-colors"></i>
             <span class="font-medium whitespace-nowrap overflow-hidden nav-text group-[.w-20]:hidden">Nutrición</span>
+            <!-- Clients waiting on a meal prep. Painted by refreshMealPrepBadges()
+                 in app.js; hidden at zero. This is the signal that survives: the
+                 request notification is read once and gone, but a client can sit
+                 in the 'requested' state for months. -->
+            <span data-mealprep-badge
+                  class="hidden ml-auto shrink-0 min-w-[20px] h-5 px-1.5 rounded-full bg-[#FFDB89] text-[#030303] text-[11px] font-black flex items-center justify-center"></span>
           </a>
 
           <a href="#/pagos" class="nav-link-item flex items-center gap-4 p-3 rounded-xl text-[#FFDB89] dark:text-[#FFDB89] transition-all group/item">

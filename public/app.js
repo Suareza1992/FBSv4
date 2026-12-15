@@ -2416,6 +2416,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const html = await res.text();
             updateContent(MODULE_TITLES[moduleToLoad] ?? '', html);
 
+            // The sidebar badge lives in the shell, so it has to stay true wherever
+            // the trainer is -- not only inside Nutrición. Cheap: a count, and it
+            // returns immediately on a client dashboard, which has no badge to paint.
+            window.refreshMealPrepBadges?.();
+
             if (moduleToLoad === 'entrenadores_content') {
                 attachTrainerFilterListeners();
                 fetchAndRenderTrainers();
@@ -2647,10 +2652,17 @@ document.addEventListener('DOMContentLoaded', () => {
             renderTrainerHome(user.name);
             updateDashboard('', user.name);
 
-            // Start notification badge polling for trainers
+            // Start notification badge polling for trainers. The meal-prep badge
+            // rides the same timer: it answers "is somebody waiting on me", which
+            // is the same question the bell answers -- except this one stays true
+            // after the notification has been read, which is the whole point.
             fetchNotificationCount();
+            window.refreshMealPrepBadges?.();
             if (notificationPollInterval) clearInterval(notificationPollInterval);
-            notificationPollInterval = setInterval(fetchNotificationCount, 60000);
+            notificationPollInterval = setInterval(() => {
+                fetchNotificationCount();
+                window.refreshMealPrepBadges?.();
+            }, 60000);
         } else {
             const homeHtml = await loadModule('client_inicio');
             updateContent('', homeHtml);
@@ -8170,6 +8182,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const who = mealPrep.name;
             closeMealPrep();
             await Promise.all([window.renderMealPlanClients(), window.renderMealPlans()]);
+            window.refreshMealPrepBadges();
             showToast(`✓ ${who} ya puede ver su meal prep${out.tuned ? ` · ${out.tuned} cantidad${out.tuned === 1 ? '' : 'es'} a mano` : ''}`, 'success');
         } catch { showToast('Error de conexión.', 'error'); }
         finally { if (btn) { btn.disabled = false; btn.textContent = label || 'Guardar'; } }
@@ -8188,6 +8201,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!res.ok) { showToast('No se pudo quitar el plan.', 'error'); return; }
             closeMealPrep();
             await Promise.all([window.renderMealPlanClients(), window.renderMealPlans()]);
+            window.refreshMealPrepBadges();
             showToast('Plan quitado.', 'info');
         } catch { showToast('Error de conexión.', 'error'); }
     };
@@ -8468,6 +8482,34 @@ document.addEventListener('DOMContentLoaded', () => {
         finally { if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; } }
     };
 
+    // ── "Somebody is waiting on a meal prep" ─────────────────────────────────
+    //
+    // The request was always durable -- a MealPlanAssignment with status
+    // 'requested' that sits there until a plan is prepared. What was missing was
+    // any way to NOTICE it. The only signal was a notification, and a
+    // notification is read once and gone, so a request could go months
+    // unanswered with nothing on screen ever mentioning it again.
+    //
+    // The badges are marked with a data attribute rather than an id on purpose:
+    // the global click delegation resolves its target with
+    // closest('a, button, [id], ...'), so an id'd <span> inside the Meal Prep
+    // button would win that match and the tab would quietly stop switching.
+    window.refreshMealPrepBadges = async () => {
+        const badges = document.querySelectorAll('[data-mealprep-badge]');
+        if (!badges.length) return;
+        let count = 0;
+        try {
+            const res = await apiFetch('/api/meal-plan-requests/count');
+            if (res.ok) count = Number((await res.json()).count) || 0;
+        } catch { return; }      // leave the badge as it was rather than lying with a 0
+        badges.forEach((b) => {
+            b.textContent = count > 9 ? '9+' : String(count);
+            b.classList.toggle('hidden', count === 0);
+            b.title = count === 1 ? '1 cliente espera su meal prep'
+                                  : `${count} clientes esperan su meal prep`;
+        });
+    };
+
     // ── Nutrición: its own tab switcher ──────────────────────────────────────
     // Recetas and Alimentos used to be tabs inside Biblioteca. Same panels, same
     // render functions — only the section they live in changed. Meal Prep joined
@@ -8500,6 +8542,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (btn) btn.onclick = () => window.openMealPlanModal(null);
             window.renderMealPlans();
             window.renderMealPlanClients();
+            window.refreshMealPrepBadges();
         } else {
             if (btnText) btnText.textContent = 'Nueva receta';
             if (btn) btn.onclick = () => window.openRecipeModal(null);

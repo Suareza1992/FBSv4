@@ -7134,3 +7134,82 @@ Two details worth keeping:
 The pills are sized to fit one row on a 375 pt phone: `Mantener` is far wider than the
 four numeric labels, and at the first pass the row wrapped 4 + 1, stranding `+500`
 stretched across a line of its own.
+
+---
+
+## 78. A request nobody could see
+
+**The report.** "Alex requested a nutrition plan back in Nov, I completely forgot to
+assign it to him and now I have no way of assigning it to him because it seems I
+already read the notification, so it doesn't show. Also, I'm not able to request it
+again signed in as Alex because the button says I already requested it."
+
+Both halves are worth separating, because only one of them was a bug.
+
+### Nothing was lost
+
+The request was never fragile. `POST /api/my-meal-plan/request` writes a durable
+`MealPlanAssignment`:
+
+```js
+$set: { status: 'requested', requestedAt: new Date(), planId: null, trainerId: ... }
+```
+
+Alex's row was still sitting on production, `status: 'requested'`, `requestedAt`
+2026-11-08, exactly as written. And the Meal Prep panel already surfaced it: requests
+**sort to the top**, the row is drawn with an amber border, the pill reads *"Lo pidió
+el 8 nov"*, and the header counter says *"1 esperando por ti"*.
+
+So the client was right to refuse a second request — asking twice changes nothing,
+and the endpoint deliberately does not notify twice:
+
+> A client tapping the button again because nothing visibly happened must not fill
+> the trainer's bell with the same sentence; the pending request is already there to
+> act on.
+
+### What was actually missing
+
+**A reason to look.** The only thing that ever announced the request was a
+notification, and a notification is read once and gone. After that the request lived
+on a panel two clicks deep, inside a tab of a section, and nothing anywhere else in
+the app mentioned it. A request could sit unanswered for a month with every screen
+looking perfectly normal — which is exactly what happened.
+
+The fix is a count that outlives the notification:
+
+- `GET /api/meal-plan-requests/count` — scoped through the same
+  `mealPlanClientFilter()` the panel uses, so a trainer counts their own clients and
+  a superadmin counts everyone. Deliberately a bare count: it is polled.
+- A badge on the **sidebar Nutrición entry**, so it is visible from anywhere in the
+  app rather than only once you are already in the right place.
+- A badge on the **Meal Prep tab**, so inside Nutrición you know which tab to open.
+- Painted on login, repainted after every module load, refreshed on the **same 60 s
+  timer as the notification bell**, and recomputed when a plan is prepared.
+
+On a failed request the badge is left exactly as it was rather than reset to zero —
+a network blip must not quietly tell the trainer that nobody is waiting.
+
+### The id that would have broken the tab
+
+The badges are marked `data-mealprep-badge`, **not** `id="..."`, and that is load
+bearing. The global click delegation resolves its target with:
+
+```js
+e.target.closest('a, button, [id], .program-card, ...')
+```
+
+An id'd `<span>` inside `<button id="tab-mealprep">` wins that `[id]` match, so
+clicking the badge — the most natural place to click, being the thing that drew your
+eye — would resolve to the span, never match `target.id === 'tab-mealprep'`, and the
+tab would silently fail to switch. No error, nothing in the console, just a tab that
+does not open for some clicks and does for others.
+
+This is the same trap that bit §76's save button. Verified by clicking the badge
+itself, not the button around it.
+
+### Why the client-side button stays spent
+
+Unchanged on purpose. The button reading *"Solicitud enviada"* is telling the truth:
+the request is live. Re-enabling it would let a client re-send a request that is
+already pending, and the server would ignore it anyway. The missing feedback was on
+the trainer's side, and that is where it was added.

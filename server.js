@@ -4275,6 +4275,30 @@ const latestEvalFor = async (clientId) => {
     return m ? { date: m.date || '', weight: m.weight ?? null, bodyFat: m.bodyFat ?? null } : null;
 };
 
+// GET /api/meal-plan-requests/count — how many clients are waiting on a plan.
+//
+// The request itself was never the fragile part: it is a durable
+// MealPlanAssignment with status 'requested', and it sits there until somebody
+// prepares the plan. What was fragile was *noticing*. The only signal was a
+// notification, and a notification is read once and gone -- so a request made in
+// November could sit unanswered with nothing on screen ever mentioning it again.
+//
+// This is deliberately a count and nothing else: it is polled to paint a badge
+// that must be cheap enough to ask for on every section change.
+app.get('/api/meal-plan-requests/count', authenticateToken, async (req, res) => {
+    if (!isTrainerRole(req.user)) return res.status(403).json({ message: 'Acceso restringido.' });
+    try {
+        const clients = await User.find(await mealPlanClientFilter(req)).select('_id').limit(1000).lean();
+        const count = await MealPlanAssignment.countDocuments({
+            clientId: { $in: clients.map((c) => c._id) },
+            status: 'requested',
+        });
+        res.json({ count });
+    } catch (e) {
+        res.status(500).json({ message: 'Error contando solicitudes.' });
+    }
+});
+
 // GET /api/meal-plan-clients — every client this trainer has, and where their
 // meal prep stands. One call, because the panel is a single list: who is
 // waiting, who is running, and who has had a new evaluation since their plan
