@@ -6235,6 +6235,14 @@ const libraryFoodToSearchResult = (f) => {
     return out;
 };
 
+// Open Food Facts returns `brands` as an array of language-tagged strings
+// ("xx:carrefour"). Shown raw, that prefix leaks into the UI under the food's
+// name. Tolerates the legacy comma-separated string too.
+const offBrandName = (b) => {
+    const raw = Array.isArray(b) ? String(b[0] ?? '') : (typeof b === 'string' ? b.split(',')[0] : '');
+    return raw.replace(/^[a-z]{2}:/i, '').trim() || null;
+};
+
 app.get('/api/food-search', authenticateToken, async (req, res) => {
     const q = (req.query.q || '').trim();
     if (!q || q.length < 2) return res.json([]);
@@ -6273,10 +6281,12 @@ app.get('/api/food-search', authenticateToken, async (req, res) => {
     };
 
     // ─── Open Food Facts search (Search-a-licious API) ────────────────────────
-    // The legacy /cgi/search.pl endpoint now intermittently returns 503, so the
-    // server queries the modern search API instead. Note: `brands` is an array
-    // here (comma string on the legacy endpoint), and some hits only carry
-    // energy in kJ — converted at 4.184 kJ/kcal.
+    // The legacy /cgi/search.pl endpoint is gone — it answers 503 behind an
+    // account requirement — so the server queries the modern search API instead.
+    // Note: `brands` is an array here (comma string on the legacy endpoint), its
+    // entries carry a language prefix ("xx:carrefour") that must be stripped
+    // before display, and some hits only carry energy in kJ — converted at
+    // 4.184 kJ/kcal.
     const searchOffProducts = async (pageSize) => {
         const url = `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=${pageSize}&fields=product_name,nutriments,brands,serving_quantity`;
         const r = await fetch(url, { signal: AbortSignal.timeout(7000) });
@@ -6287,7 +6297,7 @@ app.get('/api/food-search', authenticateToken, async (req, res) => {
                 const nu = p.nutriments || {};
                 return {
                     name:    p.product_name.trim(),
-                    brand:   (Array.isArray(p.brands) ? p.brands[0] : p.brands?.split(',')[0])?.trim() || null,
+                    brand:   offBrandName(p.brands),
                     serving: parseFloat(p.serving_quantity) || 100,
                     cal100:  Math.round(nu['energy-kcal_100g'] || nu['energy-kcal'] || (nu['energy-kj_100g'] ? nu['energy-kj_100g'] / 4.184 : 0)),
                     p100:    parseFloat((nu.proteins_100g      || 0).toFixed(1)),
@@ -6495,7 +6505,7 @@ const fetchOffCandidates = async (q) => {
         const cal = Math.round(nu['energy-kcal_100g'] || nu['energy-kcal'] || (nu['energy-kj_100g'] ? nu['energy-kj_100g'] / 4.184 : 0));
         return {
             source: 'openfoodfacts', name: p.product_name.trim(),
-            brand: (Array.isArray(p.brands) ? p.brands[0] : p.brands?.split(',')[0])?.trim() || null,
+            brand: offBrandName(p.brands),
             kind: 'per100', per100: { cal, protein: nu.proteins_100g || 0, carbs: nu.carbohydrates_100g || 0, fat: nu.fat_100g || 0 },
             unitGrams: parseFloat(p.serving_quantity) > 0 ? parseFloat(p.serving_quantity) : null,
         };

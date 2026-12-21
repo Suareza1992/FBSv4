@@ -17726,16 +17726,35 @@ document.addEventListener('DOMContentLoaded', () => {
                     } finally { clearTimeout(tid); }
                 };
 
+                // Open Food Facts retired the anonymous CGI search. The old
+                // /cgi/search.pl now answers 503 with an HTML page titled "Page
+                // accessible to users with an Open Food Facts account", so every
+                // call threw on !r.ok and the whole feature fell through to a USDA
+                // fallback that was itself failing. This is their replacement
+                // (Search-a-licious), which needs no account and was already in our
+                // CSP connect-src.
+                //
+                // Three things changed shape with it:
+                //   · results come back under `hits`, not `products`
+                //   · `brands` is an ARRAY of language-tagged strings ("xx:le-gaulois"),
+                //     where the CGI gave a plain comma-separated string. .split()
+                //     on an array throws, so this must not be left as it was.
+                //   · `fields` is honoured, taking the response for 20 results from
+                //     102 KB to 5.5 KB — worth having on a phone's data plan.
+                const offBrand = (b) => {
+                    const raw = Array.isArray(b) ? (b[0] || '') : (typeof b === 'string' ? b.split(',')[0] : '');
+                    return raw.replace(/^[a-z]{2}:/i, '').trim();   // drop the "xx:" language prefix
+                };
                 const fetchOffProducts = async (q) => {
                     const data = await fetchWithTimeout(
-                        `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&json=1&fields=product_name,nutriments,brands,serving_quantity&page_size=20&action=process`,
+                        `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=20&fields=product_name,brands,nutriments,serving_quantity`,
                         8000
                     );
-                    return (data.products || [])
+                    return (data.hits || [])
                         .filter(p => p.product_name?.trim() && (p.nutriments?.['energy-kcal_100g'] || p.nutriments?.['energy-kcal']))
                         .map(p => ({
                             name:    escNutri(p.product_name.trim()),
-                            brand:   escNutri(p.brands?.split(',')[0]?.trim() || '') || null,
+                            brand:   escNutri(offBrand(p.brands)) || null,
                             serving: parseFloat(p.serving_quantity) || 100,
                             cal100:  Math.round(p.nutriments['energy-kcal_100g'] || p.nutriments['energy-kcal'] || 0),
                             p100:    parseFloat((p.nutriments.proteins_100g      || 0).toFixed(1)),

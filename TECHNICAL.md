@@ -7353,3 +7353,64 @@ the day it is actually on.
 Server-side date validation is still absent: `date` is stored as whatever
 string arrives. Both clients now agree, so nothing legitimate sends a future
 day, but the route would accept one.
+
+---
+
+## 81. When someone else's API retires out from under you
+
+"The internet search for foods is not working." It had two independent
+failures stacked on top of each other, which is why nothing came back at all.
+
+**Open Food Facts retired anonymous CGI search.** Both browser copies of
+`fetchOffProducts` — web and phone — called
+`world.openfoodfacts.org/cgi/search.pl`. It now answers **503** with an HTML
+page titled *"Page accessible to users with an Open Food Facts account"*.
+`fetchWithTimeout` throws on `!r.ok`, so every search fell straight through to
+the fallback.
+
+**USDA FoodData Central was down.** The fallback answers **400 Bad Request /
+"Invalid request"** on every endpoint — `/foods/search`, `/foods/list`, even a
+single `/food/{id}` — with a valid key that has 3598 of 3600 calls left.
+Independent reports put the start around 2026-12-20. Not ours to fix.
+
+So both legs were broken, and the feature could only ever reach
+*"No se pudo buscar en internet."*
+
+### The fix, and what changed shape
+
+The replacement is `search.openfoodfacts.org/search` (Search-a-licious), no
+account needed. The server had already been migrated; only the two **browser**
+copies were left on the dead endpoint. Three differences matter:
+
+| | legacy CGI | Search-a-licious |
+|---|---|---|
+| results key | `products` | `hits` |
+| `brands` | `"Carrefour,Simpl"` | `["xx:carrefour"]` |
+| `fields` | ignored | honoured — 102 KB → **5.5 KB** for 20 results |
+
+The `brands` change is the dangerous one: `p.brands?.split(',')` throws on an
+array, so it could not be left alone. Entries carry a language prefix that has
+to be stripped, or the UI shows *"xx:gourmeat"* under the food's name — which
+it was doing in the server-side results, since that migration handled the array
+but not the prefix. `offBrandName()` now does both, in one place.
+
+### What this does not fix
+
+A **Sam's Club** item still will not be found. Open Food Facts returns zero
+hits for "Sam's Choice" or "Member's Mark" cordon bleu — it is Europe-heavy for
+packaged goods. US store brands live in **USDA Branded**, which is the leg that
+is down. When USDA recovers, those searches start working with no code change.
+
+The browser's USDA fallback also hard-codes `DEMO_KEY`, on the assumption —
+written in the comment above it — that its limits are per client IP so "each
+user gets their own quota". They are not: the observed ceiling is **10 requests
+an hour** with a **17-hour** `retry-after`, shared. The real key in the server's
+env is 3600/hour. Routing that fallback through the server would fix it, and is
+the obvious next move once USDA is answering again.
+
+**The lesson.** Two different third parties broke in two different ways inside
+one feature, and both were invisible from the inside: the code was correct, the
+network calls were well-formed, and the UI reported a generic connection error
+that pointed at the user's wifi. Anything that depends on an API you do not own
+should be checked against the live endpoint before being believed — the failure
+will not be in your code, and it will not announce itself.
