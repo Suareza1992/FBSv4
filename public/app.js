@@ -9308,10 +9308,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const label = document.getElementById('save-and-add-workouts');
         const nameI = document.getElementById('program-name-input');
         const descI = document.getElementById('program-desc-input');
+        const tagI  = document.getElementById('program-tag-input');
         if (title) title.textContent = prog ? 'Editar programa' : 'Crear nuevo programa';
         if (label) label.textContent = prog ? 'Guardar cambios' : 'Guardar y Añadir rutinas';
         if (nameI) nameI.value = prog ? (prog.name || '') : '';
         if (descI) descI.value = prog ? (prog.description || '') : '';
+        // Blank when creating so the placeholder shows and the save falls through
+        // to the "Borrador" default — a program with no weeks in it IS a draft.
+        if (tagI)  tagI.value  = prog ? (prog.tags || '') : '';
         document.getElementById('create-program-modal')?.classList.remove('hidden');
         if (nameI) { nameI.focus(); nameI.select(); }
     };
@@ -9326,6 +9330,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // The description was being read from nowhere: the POST hard-coded "" and
         // whatever the trainer typed here was discarded on save.
         const description = (document.getElementById('program-desc-input')?.value || '').trim();
+        // Empty means "still a draft", which is also what a brand-new program is.
+        // The server takes `tags` on both verbs; nothing was ever sending it.
+        const tags = (document.getElementById('program-tag-input')?.value || '').trim() || 'Borrador';
         if(!name) { showToast("Nombre requerido", 'error'); return; }
 
         // ── Editing an existing program ───────────────────────────────────────
@@ -9334,7 +9341,7 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const res = await apiFetch(`/api/programs/${id}`, {
                     method: 'PUT',
-                    body: JSON.stringify({ name, description })
+                    body: JSON.stringify({ name, description, tags })
                 });
                 if (!res.ok) { showToast('Error al guardar los cambios', 'error'); return; }
                 const updated = await res.json();
@@ -9342,6 +9349,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (idx !== -1) {
                     programsCache[idx].name        = updated.name;
                     programsCache[idx].description = updated.description;
+                    // Without this the card keeps painting the old chip until a
+                    // reload, which reads as the save having been ignored.
+                    programsCache[idx].tags        = updated.tags;
                 }
                 closeProgramModal();
                 renderProgramsList();
@@ -9366,7 +9376,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     description: description,
                     weeks: [],
                     clientCount: 0,
-                    tags: "Borrador"
+                    tags: tags
                 })
             });
             
@@ -9376,6 +9386,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 closeProgramModal();
                 document.getElementById('program-name-input').value = '';
                 document.getElementById('program-desc-input').value = '';
+                const tagI = document.getElementById('program-tag-input');
+                if (tagI) tagI.value = '';
                 renderProgramsList();
                 openProgramBuilder(newProg._id); // Use MongoDB _id
                 showToast("¡Programa creado!", 'success');
@@ -9401,6 +9413,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 <button class="delete-program-btn absolute top-3 right-3 w-7 h-7 rounded-full bg-red-500/10 border border-red-500/20 text-red-400/50 hover:text-red-400 hover:bg-red-500/20 hover:border-red-500/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-200 z-10" data-id="${progId}" title="Borrar programa">
                     <i class="fas fa-times text-xs pointer-events-none"></i>
                 </button>
+                <!-- Editing used to mean opening the program's builder and finding
+                     "Editar información" in its header — four clicks to change one
+                     word. The phone has had a pencil on the card itself all along;
+                     this is the same thing. A class, never an id: the global click
+                     delegation resolves with closest('a, button, [id], …'), and the
+                     <i> inside carries pointer-events-none so a click on the icon
+                     still resolves to the button rather than to the card. -->
+                <button class="edit-program-btn absolute top-3 right-12 w-7 h-7 rounded-full bg-[#FFDB89]/10 border border-[#FFDB89]/20 text-[#FFDB89]/50 hover:text-[#FFDB89] hover:bg-[#FFDB89]/20 hover:border-[#FFDB89]/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-200 z-10" data-id="${progId}" title="Editar nombre, etiqueta y descripción">
+                    <i class="fas fa-pen-to-square text-[10px] pointer-events-none"></i>
+                </button>
+                <!-- Deliberately NOT padded to clear the two corner buttons. The
+                     cards are ~180px of content wide; reserving the 56px those
+                     buttons occupy wraps "Push Pull Legs 1" onto three lines,
+                     which is worse than the thing it fixes. Both buttons are
+                     opacity-0 until the card is hovered, so the only cost is a
+                     long name sliding under them while the pointer is on it —
+                     which is what the delete button has always done. -->
                 <div class="pointer-events-none pr-8">
                     <h3 class="font-bold text-lg text-[#FFDB89]">${prog.name}</h3>
                     <span class="text-xs px-2 py-0.5 bg-[#FFDB89]/10 text-[#FFDB89]/70 border border-[#FFDB89]/20 rounded-full">${prog.tags || 'General'}</span>
@@ -14865,6 +14894,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 })
                 .catch(() => showToast('Error de conexión.', 'error'));
+            return;
+        }
+        // Must sit BEFORE the .program-card branch: the pencil lives inside the
+        // card, so without stopPropagation the builder would open behind the
+        // dialog and the user would be editing one thing while looking at another.
+        if (target.classList.contains('edit-program-btn')) {
+            e.stopPropagation();
+            const prog = programsCache.find(p => (p._id == target.dataset.id) || (p.id == target.dataset.id));
+            if (prog) openProgramModal(prog);
             return;
         }
         if (target.classList.contains('program-card')) { openProgramBuilder(target.dataset.id); return; }

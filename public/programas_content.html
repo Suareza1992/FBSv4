@@ -125,7 +125,7 @@
             <p id="builder-program-desc" class="text-[#FFDB89]/45 text-sm mt-1 max-w-2xl whitespace-pre-line hidden"></p>
             <div class="flex items-center gap-3 mt-1 flex-wrap">
                 <p id="builder-client-count" class="text-[#FFDB89]/50 text-sm">0 Clientes asignados</p>
-                <button id="edit-program-info-btn" class="text-xs font-bold text-[#FFDB89]/50 hover:text-[#FFDB89] transition flex items-center gap-1.5" title="Editar nombre y descripción del programa">
+                <button id="edit-program-info-btn" class="text-xs font-bold text-[#FFDB89]/50 hover:text-[#FFDB89] transition flex items-center gap-1.5" title="Editar nombre, etiqueta y descripción del programa">
                     <i class="fas fa-pen-to-square text-[11px]"></i>Editar información
                 </button>
             </div>
@@ -163,6 +163,30 @@
             <div>
                 <label class="block text-sm font-bold text-[#FFDB89]/60 mb-1">Nombre del programa</label>
                 <input type="text" id="program-name-input" class="w-full p-3 bg-[#FFDB89]/5 border border-[#FFDB89]/20 rounded-lg text-[#FFDB89] placeholder:text-[#FFDB89]/30 focus:ring-2 focus:ring-[#FFDB89]/40 outline-none" placeholder="Ej: Hipertrofia 12 Semanas" autocorrect="off" autocapitalize="none" spellcheck="false">
+            </div>
+            <!-- Etiqueta. The chip on every program card reads from this field, and
+                 until now it could only be written once, at creation, where it was
+                 hard-coded to "Borrador" — so every program in the library showed
+                 the same draft badge with no way to change it. A datalist, not a
+                 <select>: the list below is a suggestion, not a closed set. -->
+            <div>
+                <label class="block text-sm font-bold text-[#FFDB89]/60 mb-1">Etiqueta</label>
+                <input type="text" id="program-tag-input" list="program-tag-options" autocomplete="off"
+                       class="w-full p-3 bg-[#FFDB89]/5 border border-[#FFDB89]/20 rounded-lg text-[#FFDB89] placeholder:text-[#FFDB89]/30 focus:ring-2 focus:ring-[#FFDB89]/40 outline-none"
+                       placeholder="Ej: Hipertrofia" autocorrect="off" spellcheck="false">
+                <datalist id="program-tag-options">
+                    <option value="General">
+                    <option value="Hipertrofia">
+                    <option value="Fuerza">
+                    <option value="Pérdida de grasa">
+                    <option value="Corredor">
+                    <option value="Glúteos">
+                    <option value="En casa">
+                    <option value="Resistencia">
+                    <option value="Rehabilitación">
+                    <option value="Borrador">
+                </datalist>
+                <p class="text-[10px] text-[#FFDB89]/30 mt-1">Aparece en la tarjeta del programa. Vacío = <strong>Borrador</strong>.</p>
             </div>
             <div>
                 <label class="block text-sm font-bold text-[#FFDB89]/60 mb-1">Descripción (opcional)</label>
