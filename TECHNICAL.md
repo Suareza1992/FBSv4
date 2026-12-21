@@ -7291,3 +7291,65 @@ Load the page and look at it.
 
 Full operational notes, including how to submit to Search Console and what the
 remaining gaps are, live in `docs/GO-LIVE-search-console.md`.
+
+---
+
+## 80. The day that anyone could rewrite
+
+A client asked for the ability to log food on a day other than today. It was
+already there — a date input in the Nutrición header on the web, a week strip
+with back-arrows on the phone — but looking for it turned up something else.
+
+`POST /api/nutrition-logs` takes `clientId` from the **request body** and ran
+behind `authenticateToken` alone. Its two siblings both check who is asking:
+
+| Route | Guard |
+|---|---|
+| `GET /api/nutrition-logs/:clientId` | `assertOwnership` |
+| `POST /api/nutrition-logs/food` | `canTouchClient` |
+| `POST /api/nutrition-logs/exercise` | `canTouchClient` |
+| `POST /api/nutrition-logs` | **none** |
+
+Any signed-in user who knew another client's id could name it and overwrite
+that person's whole day — meals, water, exercise, notes. Demonstrated on a
+throwaway database before fixing: client *uno*, posting *dos*'s id, got `200`
+and replaced the coach's note with a fabricated 9999-calorie meal. They could
+not read the day back, because the GET has always been guarded, but silently
+destroying or fabricating someone's log is bad enough.
+
+The fix is the same guard the append route already uses:
+
+```js
+if (!clientId || !date) return res.status(400).json({ message: 'clientId y date son requeridos.' });
+if (!(await canTouchClient(req, clientId))) return res.status(403).json({ message: 'Forbidden' });
+```
+
+`canTouchClient`, not `assertOwnership`, because the trainer's copy of a
+client's log posts here too. It answers "may you write this client's data" for
+clients, trainers and superadmin in one call.
+
+**Why it lasted so long.** Nothing was broken, so nothing drew attention. The
+route worked perfectly for every honest caller, and all eight call sites across
+both apps send the signed-in user's own id. A missing guard has no symptom —
+it is invisible until someone looks for it or abuses it. Routes that take an
+owner id from the body are the ones to audit: the id in a URL at least gets
+read by anyone skimming the route, while one buried in a destructured body line
+reads like just another field.
+
+### The other half: future dates
+
+The two apps disagreed. The phone dims and disables anything after today; the
+web input had no `max`, so a client could set it to next March and create a day
+that then sat in their history and counted as a real zero-calorie day in the
+weekly balance. The web now matches the phone.
+
+`max` alone is not enough. An `<input type="date">` holding a value outside its
+range is `:invalid`, but `.value` still hands that value back — the attribute
+greys out the picker's calendar, it does not refuse a typed or pasted date. So
+the change handler clamps as well, and recomputes "today" rather than reusing
+the one captured at init, or a tab left open overnight would be locked out of
+the day it is actually on.
+
+Server-side date validation is still absent: `date` is stored as whatever
+string arrives. Both clients now agree, so nothing legitimate sends a future
+day, but the route would accept one.

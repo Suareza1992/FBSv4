@@ -16316,7 +16316,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Set date picker to today
         const datePicker = document.getElementById('nutri-date');
-        if (datePicker) datePicker.value = todayStr;
+        if (datePicker) {
+            datePicker.value = todayStr;
+            // Past days yes, future days no — the phone's week strip has always
+            // dimmed anything after today, and the two should not disagree. A
+            // future "day" would otherwise sit in the history and be counted by
+            // the weekly balance as a real zero-calorie day.
+            datePicker.max = todayStr;
+        }
 
         // ── Macro calculator (inject above trainer targets banner) ──────────
         const calcWrapper = document.getElementById('macro-calc-wrapper-client');
@@ -19540,7 +19547,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Date picker change
         if (datePicker) {
-            datePicker.addEventListener('change', () => loadLogForDate(datePicker.value));
+            datePicker.addEventListener('change', () => {
+                // `max` greys out future days in the picker, but it does not stop a
+                // typed or pasted one: an input holding a value outside its range is
+                // :invalid and still hands that value back through .value. So clamp
+                // here too, and recompute today rather than reusing todayStr from
+                // init -- a tab left open overnight would otherwise be locked out of
+                // the day it is actually on.
+                const limit = getTodayStr();
+                if (datePicker.max !== limit) datePicker.max = limit;
+                if (datePicker.value > limit) {
+                    datePicker.value = limit;
+                    showToast('Solo puedes registrar hasta el día de hoy.', 'info');
+                }
+                loadLogForDate(datePicker.value);
+            });
         }
 
         // --- HISTORY ---

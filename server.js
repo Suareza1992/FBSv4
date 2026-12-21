@@ -3615,6 +3615,21 @@ app.post('/api/nutrition-logs/exercise', authenticateToken, async (req, res) => 
 app.post('/api/nutrition-logs', authenticateToken, async (req, res) => {
     try {
         const { clientId, date, calories, protein, carbs, fat, water, notes, mood, meals, exercise, exerciseCalories, baseRev } = req.body;
+
+        // ── Whose day is this? ──────────────────────────────────────────────
+        // `clientId` arrives in the BODY, and this route was behind
+        // authenticateToken alone — so any signed-in user could name somebody
+        // else's id and overwrite that person's whole day: meals, water,
+        // exercise, notes. They could not read it back (the GET has always
+        // called assertOwnership) but they could wipe or fabricate it.
+        //
+        // canTouchClient, not assertOwnership, because this route is used by the
+        // trainer's copy of the client's log as well as by the client: it answers
+        // "may you write this client's data" for clients, trainers and superadmin
+        // in one go. Same guard the sibling append route already uses.
+        if (!clientId || !date) return res.status(400).json({ message: 'clientId y date son requeridos.' });
+        if (!(await canTouchClient(req, clientId))) return res.status(403).json({ message: 'Forbidden' });
+
         // Only update fields that were explicitly provided
         const updateFields = {};
         if (calories !== undefined) updateFields.calories = calories;
