@@ -7213,3 +7213,81 @@ Unchanged on purpose. The button reading *"Solicitud enviada"* is telling the tr
 the request is live. Re-enabling it would let a client re-send a request that is
 already pending, and the server would ignore it anyway. The missing feedback was on
 the trainer's side, and that is where it was added.
+
+---
+
+## 79. The site Google could not describe
+
+**The symptom.** None. That is what made it worth doing. Every public page
+returned 200, rendered correctly, and had been live for months — and had no
+`<meta name="description">`, no canonical, and no Open Graph tags anywhere.
+
+Two things follow from that, and neither shows up in any check you would
+normally run:
+
+1. Google writes the snippet under your search result by scraping whatever text
+   it reaches first. On the landing page that is the hero, so the result reads
+   as a fragment of marketing copy rather than a description of the product.
+2. Every link to `fitbysuarez.com` pasted into WhatsApp, an Instagram DM or
+   iMessage renders as a bare grey URL — no title, no image, no summary. For a
+   business sold largely through DMs, that is the more expensive of the two.
+
+### What was added
+
+A single block after the `<title>` of each of the four public pages
+(`index.html`, `signup.html`, `privacidad.html`, `terminos.html`): description,
+canonical, `theme-color`, the `og:` set, and the `twitter:` set.
+
+The preview image is `public/og-image.jpg`, 1200x630 at 96 KB — the brand mark
+clipped to a circle on the house black, with the wordmark and the site's own
+tagline beside it. Three decisions in it are worth keeping:
+
+- **Absolute URL, always.** `og:image` must be
+  `https://fitbysuarez.com/og-image.jpg`, never `/og-image.jpg`. A scraper does
+  not resolve a relative path against the page it is reading; it silently
+  renders no image at all.
+- **`og:image:width` / `height` are declared.** The client reserves the right
+  box before the image downloads, so the card does not reflow when it lands.
+- **The mark is circle-clipped.** The source icon has its own dark texture baked
+  in, so pasting it square onto `#030303` leaves a visible seam. A circle hides
+  the edge and reads as a badge rather than a pasted screenshot.
+
+The same pass added `public/sitemap.xml` and `public/robots.txt`. Both URLs
+previously returned 200 — serving the 128 KB SPA shell as `text/html`, because
+`app.get('*')` sends `index.html` for anything that is not a real file. Search
+Console rejects a sitemap that is not XML, and a `robots.txt` made of HTML
+parses as "no rules at all". `express.static('public')` is registered far ahead
+of the catch-all, so adding the two files was the whole fix.
+
+### The gotcha: a comment that ate the stylesheet
+
+The explanatory comment above the meta block was first written as a
+`*`-bordered banner, in the style used throughout this codebase for JS and CSS:
+
+```html
+<!-- ── Search + link previews ─────────────────────────────── *
+ * og:image must be an ABSOLUTE url -- scrapers do not resolve *
+ * relative paths against the page they are reading.           */
+```
+
+HTML has no `*/`. The comment never terminated, and **swallowed the rest of
+`<head>` — including `<link rel="stylesheet" href="/output.css">`.**
+
+Every signal you would normally trust still looked right. The pages returned
+200. `curl` showed every meta tag present in the source. A regex check for
+`property="og:title"` passed on all four files. The pages were simply rendering
+as unstyled black-on-white text, and nothing but loading one in a browser would
+have told you.
+
+Two rules fall out of it:
+
+- An HTML comment ends with `-->` and nothing else.
+- It may not contain `--` anywhere inside, so `url -- scrapers` is itself
+  invalid even once the terminator is fixed.
+
+And the broader one, which this codebase keeps relearning: **a change to
+`<head>` is a visual change.** Status codes and source greps cannot see it.
+Load the page and look at it.
+
+Full operational notes, including how to submit to Search Console and what the
+remaining gaps are, live in `docs/GO-LIVE-search-console.md`.

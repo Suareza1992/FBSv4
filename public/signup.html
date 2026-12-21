@@ -4,6 +4,39 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Únete a FitBySuárez</title>
+
+  <!--
+    Search + link previews. Nothing here is decorative: without a description
+    Google writes the search snippet itself by scraping whatever text it
+    reaches first, and without the og: block a link pasted into WhatsApp or
+    Instagram renders as a bare grey URL with no title, image or summary.
+
+    og:image must be an ABSOLUTE url. Scrapers do not resolve a relative path
+    against the page they are reading. The width/height pair lets the client
+    reserve the right box before the image finishes downloading, so the card
+    does not jump once it arrives.
+  -->
+  <meta name="description" content="Elige tu plan y crea tu cuenta. Entrenamiento y nutrición personalizados, con rutinas, macros y seguimiento de progreso desde el primer día." />
+  <link rel="canonical" href="https://fitbysuarez.com/signup.html" />
+  <meta name="theme-color" content="#030303" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="FitbySuárez" />
+  <meta property="og:locale" content="es_ES" />
+  <meta property="og:url" content="https://fitbysuarez.com/signup.html" />
+  <meta property="og:title" content="Únete a FitbySuárez" />
+  <meta property="og:description" content="Elige tu plan y crea tu cuenta. Entrenamiento y nutrición personalizados, con rutinas, macros y seguimiento de progreso desde el primer día." />
+  <meta property="og:image" content="https://fitbysuarez.com/og-image.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="FitbySuárez — entrena con inteligencia" />
+
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Únete a FitbySuárez" />
+  <meta name="twitter:description" content="Elige tu plan y crea tu cuenta. Entrenamiento y nutrición personalizados, con rutinas, macros y seguimiento de progreso desde el primer día." />
+  <meta name="twitter:image" content="https://fitbysuarez.com/og-image.jpg" />
+
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {

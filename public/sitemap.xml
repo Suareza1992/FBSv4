@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FitBySuárez sitemap.
+  Only pages a signed-out visitor can actually reach are listed here. The app
+  itself lives behind the login on hash routes (/#/clientes, /#/nutricion, ...),
+  and Google does not treat a URL fragment as a separate page, so those are
+  deliberately absent. The same is true of the blog articles, which are anchors
+  on the landing page (/#post-<slug>) rather than pages of their own.
+
+  lastmod values are the real last-commit date of each file. Keep them honest:
+  a lastmod that moves without the page changing teaches Google to ignore it.
+-->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+
+  <!-- Landing page: hero, pricing, "about me", the blog article grid, and the
+       login / sign-in screen. This is the page that should rank. -->
+  <url>
+    <loc>https://fitbysuarez.com/</loc>
+    <lastmod>2026-12-01</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+
+  <!-- Public sign-up form (invite-free registration). -->
+  <url>
+    <loc>https://fitbysuarez.com/signup.html</loc>
+    <lastmod>2026-09-25</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+
+  <!-- Privacy policy (ES + EN on one page). Required by the App Store listing,
+       so it needs to stay crawlable and reachable. -->
+  <url>
+    <loc>https://fitbysuarez.com/privacidad.html</loc>
+    <lastmod>2026-08-18</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
+
+  <!-- Terms &amp; conditions (ES + EN on one page). Same reason. -->
+  <url>
+    <loc>https://fitbysuarez.com/terminos.html</loc>
+    <lastmod>2026-08-18</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
+
+</urlset>

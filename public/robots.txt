@@ -1,0 +1,28 @@
+# FitBySuárez — https://fitbysuarez.com
+#
+# The public surface is the landing page, the sign-up form and the two legal
+# pages. Everything else is either an API, a login-gated app view, or an HTML
+# fragment the SPA fetches at runtime, and none of that belongs in an index.
+#
+# CSS, JS, images and fonts are intentionally NOT blocked: Google renders the
+# landing page with JavaScript, and blocking those would make it see an empty
+# shell instead of the hero, pricing and article cards.
+
+User-agent: *
+
+# API surface — never a page.
+Disallow: /api/
+
+# SPA fragments: bare <div>s with no <head>. A navigation to one 302s to the
+# app, so a crawler following an old link only burns budget.
+Disallow: /*_content.html$
+Disallow: /client_*.html$
+Disallow: /trainer_home.html
+Disallow: /trainer-dashboard.html
+Disallow: /client-dashboard.html
+
+# Background/animation experiments, not content.
+Disallow: /particle-wave.html
+Disallow: /topographic-particle.html
+
+Sitemap: https://fitbysuarez.com/sitemap.xml

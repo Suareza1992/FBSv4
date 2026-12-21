@@ -14,6 +14,8 @@ The snippets are *illustrative* — faithful to the real patterns in `server.js`
 6. [Live sessions (WebRTC)](07-live-sessions-webrtc.md) — trainer↔client video calls: signaling over WebSocket, the call lifecycle, media capture, peer connections, TURN, and resilience. Go-live checks in [GO-LIVE-live-sessions.md](GO-LIVE-live-sessions.md)
 7. [The mobile app](06-mobile-app.md) — the Expo/React Native companion app: cookie auth, role-aware tabs, screen-by-screen, store-policy rationale
 
+Operational notes that aren't part of the build order: [GO-LIVE-search-console.md](GO-LIVE-search-console.md) — `sitemap.xml`, `robots.txt`, submitting the site to Google Search Console, and the SEO gaps that a sitemap does not close.
+
 Parts 1–4 are the web platform. Part 5 adds public paid onboarding and Part 6 adds live video on top of it. Part 7 is a **separate repo** (`FitBySuarez-mobile`) that consumes the same API — start it only once the backend is stable.
 
 ## Condensed build order
