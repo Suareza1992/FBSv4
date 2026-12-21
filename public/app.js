@@ -9423,15 +9423,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 <button class="edit-program-btn absolute top-3 right-12 w-7 h-7 rounded-full bg-[#FFDB89]/10 border border-[#FFDB89]/20 text-[#FFDB89]/50 hover:text-[#FFDB89] hover:bg-[#FFDB89]/20 hover:border-[#FFDB89]/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-200 z-10" data-id="${progId}" title="Editar nombre, etiqueta y descripción">
                     <i class="fas fa-pen-to-square text-[10px] pointer-events-none"></i>
                 </button>
-                <!-- Deliberately NOT padded to clear the two corner buttons. The
-                     cards are ~180px of content wide; reserving the 56px those
-                     buttons occupy wraps "Push Pull Legs 1" onto three lines,
-                     which is worse than the thing it fixes. Both buttons are
-                     opacity-0 until the card is hovered, so the only cost is a
-                     long name sliding under them while the pointer is on it —
-                     which is what the delete button has always done. -->
+                <!-- pr-14 up to md, none above it. The two corner buttons occupy
+                     56px, and whether that can be reserved depends entirely on
+                     how wide the card is:
+                       · phone  — one card per row, ~300px of content. Room to
+                         spare, and the padding is REQUIRED: @media (hover:none)
+                         forces .group-hover:opacity-100 on, so both buttons are
+                         permanently visible and a long name sits under them.
+                       · desktop — three per row, ~180px of content. Reserving
+                         56px wraps "Push Pull Legs 1" onto three lines, and the
+                         buttons are invisible until the card is hovered, so the
+                         only cost is the one the delete button always had. -->
                 <div class="pointer-events-none pr-8">
-                    <h3 class="font-bold text-lg text-[#FFDB89]">${prog.name}</h3>
+                    <h3 class="font-bold text-lg text-[#FFDB89] pr-14 md:pr-0">${prog.name}</h3>
                     <span class="text-xs px-2 py-0.5 bg-[#FFDB89]/10 text-[#FFDB89]/70 border border-[#FFDB89]/20 rounded-full">${prog.tags || 'General'}</span>
                     ${prog.description ? `<p class="text-xs text-[#FFDB89]/40 mt-2 leading-snug line-clamp-2">${escHtml(prog.description)}</p>` : ''}
                 </div>
